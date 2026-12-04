@@ -7,6 +7,9 @@ import { supabase } from "./supabase.js";
 import {
   searchSignalHire,
   getSignalHireCredits,
+  searchSignalHireProfiles,
+  enrichSignalHireUids,
+  normalizeCandidate,
   parseLocation,
   deduplicateContacts,
   normalizeNamedArray
@@ -438,6 +441,122 @@ app.get(["/api/signalhire/credits", "/api/profiles/signalhire-credits"], auth.re
     return res.json({ success: true, credits });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+
+// ----------------------------------------------------
+// LinkedIn Automation (SignalHire Search API)
+// ----------------------------------------------------
+
+const AUTOMATION_SOURCE = "LinkedIn Automation";
+const AUTOMATION_MAX_PROFILES = 50;
+
+/**
+ * POST /api/automation/fetch
+ * Body: { city, company, title?, country?, limit? }
+ * Admin / Sub Admin only. Searches SignalHire for people at `company` in `city`,
+ * fetches their full profiles and saves them to the Lead List as "By Automation".
+ */
+app.post("/api/automation/fetch", auth.requireAuth, async (req, res, next) => {
+  try {
+    if (!["Admin", "Sub Admin"].includes(req.authUser.role)) {
+      return res.status(403).json({ message: "Only Admin and Sub Admin can run automation." });
+    }
+
+    const city = asText(req.body?.city);
+    const company = asText(req.body?.company);
+    const title = asText(req.body?.title);
+    const country = asText(req.body?.country) || "India";
+    const limit = Math.max(1, Math.min(Number(req.body?.limit) || 25, AUTOMATION_MAX_PROFILES));
+
+    if (!city || !company) {
+      return res.status(400).json({ message: "City and company name are both required." });
+    }
+
+    // 1. Search (no credits used, counts against SignalHire daily search quota)
+    let search;
+    try {
+      search = await searchSignalHireProfiles({ city, company, title, country, limit });
+    } catch (err) {
+      return res.status(502).json({ message: err.message });
+    }
+
+    const profiles = await readProfiles();
+    const knownUids = new Set(profiles.map((p) => String(p.uid || "")).filter(Boolean));
+    const foundUids = search.profiles.map((p) => String(p.uid || "")).filter(Boolean);
+    const newUids = foundUids.filter((uid) => !knownUids.has(uid));
+    const alreadySaved = foundUids.length - newUids.length;
+
+    if (!newUids.length) {
+      return res.json({
+        success: true,
+        totalMatches: search.total,
+        searched: foundUids.length,
+        created: 0,
+        alreadySaved,
+        notFound: 0,
+        credits: await getSignalHireCredits(),
+        message: foundUids.length
+          ? "All matching profiles are already in the Lead List."
+          : "No profiles found for this city and company."
+      });
+    }
+
+    // 2. Enrich (1 SignalHire credit per matched profile; already-saved UIDs are skipped above)
+    const { items, stoppedReason } = await enrichSignalHireUids(newUids);
+
+    const now = new Date().toISOString();
+    const automationQuery = { city, company, title, country, location: search.location, ranAt: now, ranById: req.authUser.id, ranByName: req.authUser.name };
+    const usedIds = new Set(profiles.map((p) => Number(p.id)));
+    let nextId = Date.now();
+    const freshId = () => { while (usedIds.has(nextId)) nextId += 1; usedIds.add(nextId); return nextId; };
+
+    let created = 0;
+    let skippedDuplicate = 0;
+    let notFound = 0;
+
+    for (const item of items) {
+      if (item?.status !== "success" || !item.candidate) { notFound += 1; continue; }
+      const candidate = { ...item.candidate, uid: item.candidate.uid || item.item };
+      const profile = normalizeProfile(normalizeCandidate(candidate), freshId());
+      profile.uid = profile.uid || String(item.item || "");
+      if (!profile.name || profile.name === "Not Available") { notFound += 1; continue; }
+
+      // Duplicate rule: never save or modify an existing profile (match by UID, LinkedIn URL or name).
+      if (duplicateIndex(profiles, profile) !== -1) { skippedDuplicate += 1; continue; }
+
+      profile.source = AUTOMATION_SOURCE;
+      profile.fetchedVia = "automation";
+      profile.automationQuery = automationQuery;
+      profile.createdById = req.authUser.id;
+      profile.createdByName = req.authUser.name;
+      profile.createdByRole = req.authUser.role;
+      profiles.unshift(profile);
+      created += 1;
+    }
+
+    // UIDs with no Person API result: skipped if enrichment stopped early, otherwise not found.
+    const missing = Math.max(0, newUids.length - items.length);
+    const notFetched = stoppedReason ? missing : 0;
+    if (!stoppedReason) notFound += missing;
+
+    if (created) await writeProfiles(profiles);
+
+    return res.json({
+      success: true,
+      totalMatches: search.total,
+      searched: foundUids.length,
+      created,
+      alreadySaved: alreadySaved + skippedDuplicate,
+      notFound,
+      notFetched,
+      stoppedReason,
+      credits: await getSignalHireCredits(),
+      message: `${created} new profile(s) added.`
+    });
+  } catch (error) {
+    next(error);
   }
 });
 

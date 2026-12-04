@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Search, Linkedin, RefreshCw, Users, CheckCircle2, AlertCircle, DownloadCloud, LogIn, LogOut, UserRound, Save, Home, ContactRound, BriefcaseBusiness, Settings, MapPin, Mail, Phone, SlidersHorizontal, ChevronDown, MoreHorizontal, FileSpreadsheet, FileText, ListTodo } from "lucide-react";
+import { Search, Linkedin, RefreshCw, Users, CheckCircle2, AlertCircle, DownloadCloud, LogIn, LogOut, UserRound, Save, Home, ContactRound, BriefcaseBusiness, Settings, MapPin, Mail, Phone, SlidersHorizontal, ChevronDown, MoreHorizontal, FileSpreadsheet, FileText, ListTodo, Bot } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const API = API_BASE + "/api";
@@ -58,6 +58,9 @@ export default function App() {
   const [exportMenuFor, setExportMenuFor] = useState(null);
   const [exportMenuPosition, setExportMenuPosition] = useState({ left: 0, top: 0 });
   const [exportingFormat, setExportingFormat] = useState("");
+  const [automationForm, setAutomationForm] = useState({ city: "", company: "", title: "", limit: 25 });
+  const [automationBusy, setAutomationBusy] = useState(false);
+  const [automationResult, setAutomationResult] = useState(null);
 
   
   // Fix export dropdown on scroll and outside click
@@ -343,6 +346,31 @@ export default function App() {
       setNotice(result.message || "Profiles assigned successfully.");
     } catch (err) { setError(err.message || "Unable to assign profiles."); }
     finally { setAssigning(false); }
+  }
+
+  async function runAutomationFetch(event) {
+    event.preventDefault();
+    const city = automationForm.city.trim();
+    const company = automationForm.company.trim();
+    if (!city || !company) { setAutomationResult({ ok: false, message: "City and company name both enter pannunga." }); return; }
+    setAutomationBusy(true);
+    setAutomationResult(null);
+    try {
+      const response = await fetch(`${API}/automation/fetch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ city, company, title: automationForm.title.trim(), limit: Number(automationForm.limit) || 25 })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Automation fetch failed.");
+      setAutomationResult({ ok: true, ...result });
+      await loadProfiles(false);
+    } catch (err) {
+      setAutomationResult({ ok: false, message: err.message || "Automation fetch failed." });
+    } finally {
+      setAutomationBusy(false);
+    }
   }
 
   async function extractProfile(event) {
@@ -838,6 +866,29 @@ async function confirmDelete() {
           <button className="filterSearchBtn" type="button" onClick={() => setCurrentPage(1)}><Search size={16}/> SEARCH</button>
         </aside>
         <div className="resultsColumn">
+          {(authUser.role === "Admin" || authUser.role === "Sub Admin") && (
+            <form className="automationPanel" onSubmit={runAutomationFetch}>
+              <div className="automationHeading">
+                <span className="automationIcon"><Bot size={18}/></span>
+                <div><h2>LinkedIn Automation Fetch</h2><p>Enter city and company. Matching profiles with contact details are added to the Lead List automatically.</p></div>
+              </div>
+              <div className="automationFields">
+                <label><span>City *</span><input value={automationForm.city} onChange={e => setAutomationForm(v => ({ ...v, city: e.target.value }))} placeholder="e.g. Chennai" required/></label>
+                <label><span>Company name *</span><input value={automationForm.company} onChange={e => setAutomationForm(v => ({ ...v, company: e.target.value }))} placeholder="e.g. Zoho" required/></label>
+                <label><span>Job title (optional)</span><input value={automationForm.title} onChange={e => setAutomationForm(v => ({ ...v, title: e.target.value }))} placeholder="e.g. Manager"/></label>
+                <label><span>Max profiles</span><select value={automationForm.limit} onChange={e => setAutomationForm(v => ({ ...v, limit: Number(e.target.value) }))}><option value={10}>10</option><option value={25}>25</option><option value={50}>50</option></select></label>
+                <button className="primaryBtn automationBtn" type="submit" disabled={automationBusy}>{automationBusy ? "Fetching..." : "Fetch Profiles"}</button>
+              </div>
+              <p className="automationHint">Each new profile uses 1 SignalHire credit. Profiles already in the Lead List are skipped.</p>
+              {automationResult && (automationResult.ok ? (
+                <div className="successBox automationMessage"><CheckCircle2 size={15}/>
+                  <span>{automationResult.message} Matches: {automationResult.totalMatches ?? 0} · Checked: {automationResult.searched ?? 0} · Already saved: {automationResult.alreadySaved ?? 0} · No data: {automationResult.notFound ?? 0}{automationResult.credits !== null && automationResult.credits !== undefined ? ` · Credits left: ${automationResult.credits}` : ""}{automationResult.stoppedReason ? ` · ${automationResult.stoppedReason}` : ""}</span>
+                </div>
+              ) : (
+                <div className="errorBox automationMessage"><AlertCircle size={15}/>{automationResult.message}</div>
+              ))}
+            </form>
+          )}
           <section className="stats">
             <div className="statCard"><span className="statIcon"><Users size={19} /></span><div><small>Total profiles</small><strong>{profiles.length}</strong></div></div>
             <div className="statCard"><span className="statIcon blue"><Linkedin size={19} /></span><div><small>Showing results</small><strong>{filtered.length}</strong></div></div>
@@ -1187,7 +1238,7 @@ async function confirmDelete() {
           <td className="checkCell">{canSelectProfile(profile) && <input type="checkbox" aria-label={`Select ${profile.name || "profile"}`} checked={selectedProfiles.includes(String(profile.id))} onChange={e => setSelectedProfiles(current => e.target.checked ? [...current, String(profile.id)] : current.filter(id => id !== String(profile.id)))}/>}</td>
           <td><div className="profileCell">
             {profile.photoUrl && profile.photoUrl !== "Not Available" ? <img className="profileAvatar" src={profile.photoUrl} alt="" referrerPolicy="no-referrer"/> : <span className="profileAvatarPlaceholder">{(profile.name || "?").charAt(0).toUpperCase()}</span>}
-            <div className="profileText"><button type="button" className="profileName" onClick={() => setViewingProfile(profile)}>{profile.name || "Not Available"}</button><span>{profile.designation || profile.headline || "Not Available"}</span>{authUser.role === "Employee" && leadTab === "own" && profile.assignment?.assignedByRole === "Sub Admin" && profile.assignment?.assignedByName ? <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "5px" }}>{profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}<span style={{ display: "inline-flex", alignItems: "center", maxWidth: "180px", padding: "3px 8px", borderRadius: "999px", background: "#e0f2fe", border: "1px solid #7dd3fc", color: "#075985", fontSize: "11px", fontWeight: 700, lineHeight: 1.3, whiteSpace: "normal" }}>Assigned by: {profile.assignment.assignedByName}</span></div> : profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}{authUser.role === "Admin" && profile.createdByRole === "Sub Admin" && profile.createdByName && <span className="profileCreatorBadge">{profile.createdByName}</span>}</div>
+            <div className="profileText"><button type="button" className="profileName" onClick={() => setViewingProfile(profile)}>{profile.name || "Not Available"}</button><span>{profile.designation || profile.headline || "Not Available"}</span>{authUser.role === "Employee" && leadTab === "own" && profile.assignment?.assignedByRole === "Sub Admin" && profile.assignment?.assignedByName ? <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "5px" }}>{profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}{profile.fetchedVia === "automation" && <span className="automationBadge"><Bot size={11}/>By Automation</span>}<span style={{ display: "inline-flex", alignItems: "center", maxWidth: "180px", padding: "3px 8px", borderRadius: "999px", background: "#e0f2fe", border: "1px solid #7dd3fc", color: "#075985", fontSize: "11px", fontWeight: 700, lineHeight: 1.3, whiteSpace: "normal" }}>Assigned by: {profile.assignment.assignedByName}</span></div> : (profile.profileUrl && profile.profileUrl !== "Not Available") || profile.fetchedVia === "automation" ? <div className="profileSocialStack">{profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}{profile.fetchedVia === "automation" && <span className="automationBadge"><Bot size={11}/>By Automation</span>}</div> : null}{authUser.role === "Admin" && profile.createdByRole === "Sub Admin" && profile.createdByName && <span className="profileCreatorBadge">{profile.createdByName}</span>}</div>
           </div></td>
           <td><div className="companyCell"><span className="companyMark">{(profile.company || "C").charAt(0).toUpperCase()}</span><div><strong>{profile.company || "Not Available"}</strong><span><MapPin size={12}/>{[profile.city, profile.country].filter(c => c && c !== "Not Available").join(", ") || profile.location || "Not Available"}</span></div></div></td>
           <td><div className="contactCell"><span><Mail size={14}/><span>{profile.email || "Not Available"}</span></span>{profile.personalEmail && profile.personalEmail !== profile.email && <span className="secondaryContact"><Mail size={14}/><span>{profile.personalEmail}</span></span>}<span><Phone size={14}/><span>{profile.phone || "Not Available"}</span></span></div></td>
