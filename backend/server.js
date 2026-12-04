@@ -31,20 +31,39 @@ const pendingStates = new Map();
 const sessions = new Map();
 
 // Restrict credentialed browser requests to explicitly configured frontend/extension origins.
+// On Vercel, the deployment, branch-preview and production URLs are allowed automatically.
+const vercelHost = (name) => (process.env[name] ? "https://" + process.env[name] : "");
 const allowedOrigins = new Set(
-  [FRONTEND_URL, process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : "", ...(process.env.CORS_ORIGINS || "").split(",")]
-    .map((origin) => origin.trim())
+  [
+    FRONTEND_URL,
+    vercelHost("VERCEL_URL"),
+    vercelHost("VERCEL_BRANCH_URL"),
+    vercelHost("VERCEL_PROJECT_PRODUCTION_URL"),
+    ...(process.env.CORS_ORIGINS || "").split(",")
+  ]
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
     .filter(Boolean)
 );
+
+/** True when the browser page and this API are on the same host (frontend + API in one Vercel project). */
+function isSameOrigin(req, origin) {
+  const host = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  if (!host) return false;
+  try { return new URL(origin).host === host; } catch { return false; }
+}
+
+const corsBase = {
+  credentials: true,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
+};
 app.use(
-  cors({
-    origin(origin, callback) {
-      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
-      return callback(new Error("Origin is not allowed by CORS."));
-    },
-    credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"]
+  cors((req, callback) => {
+    const origin = req.headers.origin;
+    if (!origin || allowedOrigins.has(origin) || isSameOrigin(req, origin)) {
+      return callback(null, { ...corsBase, origin: true });
+    }
+    return callback(new Error("Origin is not allowed by CORS."));
   })
 );
 
