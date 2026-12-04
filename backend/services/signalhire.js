@@ -259,3 +259,126 @@ export async function getSignalHireCredits() {
     return null;
   }
 }
+// ----------------------------------------------------
+// Automation: Search API (city + company) and bulk enrichment
+// Docs: https://docs.signalhire.com/search-api/search-by-query
+// ----------------------------------------------------
+
+const SEARCH_BATCH_MAX = 100;
+const ENRICH_BATCH_MAX = 25;
+
+function signalHireApiKey() {
+  const apiKey = process.env.SIGNALHIRE_API_KEY?.trim();
+  if (!apiKey) throw new Error("SIGNALHIRE_API_KEY is not configured in backend/.env");
+  return apiKey;
+}
+
+function friendlySignalHireError(status, bodyText, stage) {
+  const detail = String(bodyText || "").slice(0, 300);
+  if (status === 401) return "SignalHire API key is invalid. Check SIGNALHIRE_API_KEY.";
+  if (status === 402) return stage === "search"
+    ? "SignalHire daily search quota is used up. Try again tomorrow."
+    : "SignalHire credits are over. Add credits in SignalHire and try again.";
+  if (status === 403) return "Search API is not enabled for this SignalHire account. Ask SignalHire support to enable Search API access.";
+  if (status === 422) return /location/i.test(detail)
+    ? "SignalHire did not recognise this city. Try a clearer name, e.g. 'Chennai, India'."
+    : `SignalHire rejected the search: ${detail}`;
+  if (status === 429) return "SignalHire is busy with another search from this account. Wait a few seconds and try again.";
+  return `SignalHire API error (${status}): ${detail}`;
+}
+
+/** Quote a value for SignalHire's boolean query syntax so multi-word names match as a phrase. */
+function asPhrase(value) {
+  const clean = String(value || "").replace(/"/g, "").trim();
+  return clean.includes(" ") ? `"${clean}"` : clean;
+}
+
+/** "Madurai" -> "Madurai, India"; values that already contain a comma are sent as typed. */
+export function buildSearchLocation(city, country = "India") {
+  const cleanCity = String(city || "").trim();
+  const cleanCountry = String(country || "").trim();
+  if (!cleanCity) return cleanCountry;
+  if (cleanCity.includes(",") || !cleanCountry) return cleanCity;
+  return `${cleanCity}, ${cleanCountry}`;
+}
+
+/**
+ * Search SignalHire by city + company (+ optional job title).
+ * Returns brief profiles (uid, fullName, location, experience) without contacts.
+ * Pages through results with scrollSearch until `limit` profiles are collected.
+ */
+export async function searchSignalHireProfiles({ city, company, title = "", country = "India", limit = 25 }) {
+  const apiKey = signalHireApiKey();
+  const wanted = Math.max(1, Math.min(Number(limit) || 25, 500));
+  const body = {
+    location: buildSearchLocation(city, country),
+    currentCompany: asPhrase(company),
+    size: Math.min(wanted, SEARCH_BATCH_MAX)
+  };
+  if (String(title || "").trim()) body.currentTitle = asPhrase(title);
+
+  const first = await fetch(`${SIGNALHIRE_BASE}/candidate/searchByQuery`, {
+    method: "POST",
+    headers: { apikey: apiKey, "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!first.ok) throw new Error(friendlySignalHireError(first.status, await first.text(), "search"));
+
+  const data = await first.json();
+  const total = Number(data.total) || 0;
+  const collected = Array.isArray(data.profiles) ? [...data.profiles] : [];
+  let scrollId = data.scrollId;
+  const requestId = data.requestId;
+
+  // scrollId expires 15 seconds after each response, so fetch the next batch immediately.
+  while (scrollId && requestId !== undefined && collected.length < wanted) {
+    const next = await fetch(`${SIGNALHIRE_BASE}/candidate/scrollSearch/${encodeURIComponent(requestId)}`, {
+      method: "POST",
+      headers: { apikey: apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ scrollId })
+    });
+    if (!next.ok) break; // keep what we already have
+    const page = await next.json();
+    const batch = Array.isArray(page.profiles) ? page.profiles : [];
+    if (!batch.length) break;
+    collected.push(...batch);
+    scrollId = page.scrollId;
+  }
+
+  return { total, location: body.location, profiles: collected.slice(0, wanted) };
+}
+
+/**
+ * Fetch full profiles (with cached contacts) for SignalHire UIDs via the Person API.
+ * Uses withoutWaterfall so results come back in the same response (no callback URL needed).
+ * One standard credit is used per matched profile.
+ */
+export async function enrichSignalHireUids(uids = []) {
+  const apiKey = signalHireApiKey();
+  const results = [];
+  let stoppedReason = "";
+
+  for (let i = 0; i < uids.length; i += ENRICH_BATCH_MAX) {
+    const chunk = uids.slice(i, i + ENRICH_BATCH_MAX);
+    const response = await fetch(`${SIGNALHIRE_BASE}/candidate/search`, {
+      method: "POST",
+      headers: { apikey: apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ items: chunk, withoutWaterfall: true })
+    });
+
+    if (!response.ok) {
+      stoppedReason = friendlySignalHireError(response.status, await response.text(), "enrich");
+      break;
+    }
+
+    const data = await response.json();
+    const items = Array.isArray(data) ? data : (Array.isArray(data.items) ? data.items : []);
+    results.push(...items);
+    if (items.some((item) => item?.status === "credits_are_over")) {
+      stoppedReason = "SignalHire credits are over. Remaining profiles were not fetched.";
+      break;
+    }
+  }
+
+  return { items: results, stoppedReason };
+}

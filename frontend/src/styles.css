@@ -972,3 +972,46 @@ body{background:#f5f6f8}
 .filterSelects .leadTodayFilter{display:flex;flex-direction:row;align-items:center;gap:8px;padding:0 11px;min-height:43px;border:1px solid #6aa4ed;border-radius:12px;color:#344054;font-size:12px;font-weight:600}
 .filterSelects .leadTodayFilter input{width:15px;height:15px;min-height:15px;padding:0;accent-color:#2780d8}
 .profileCreatorBadge{display:inline-flex;align-items:center;max-width:150px;margin-top:2px;padding:3px 7px;border:1px solid #f4c66a;border-radius:6px;background:linear-gradient(135deg,#fff8e7,#ffefc2);color:#8a5a08;font-size:9px;font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 1px 3px rgba(138,90,8,.12)}
+
+/* ---------- LinkedIn Automation Fetch ---------- */
+.automationPanel {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 18px 20px;
+  margin-bottom: 16px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.automationHeading { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 14px; }
+.automationHeading h2 { margin: 0; font-size: 16px; color: #0f172a; }
+.automationHeading p { margin: 3px 0 0; font-size: 13px; color: #64748b; }
+.automationIcon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: 10px; flex: none;
+  background: #ede9fe; color: #6d28d9;
+}
+.automationFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.automationFields label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: #475569; }
+.automationFields input,
+.automationFields select {
+  height: 38px; padding: 0 10px; border: 1px solid #cbd5e1; border-radius: 8px;
+  font-size: 14px; color: #0f172a; background: #fff;
+}
+.automationFields input:focus,
+.automationFields select:focus { outline: 2px solid #c4b5fd; border-color: #8b5cf6; }
+.automationBtn { height: 38px; white-space: nowrap; }
+.automationHint { margin: 10px 0 0; font-size: 12px; color: #94a3b8; }
+.automationMessage { margin: 12px 0 0; }
+
+.profileSocialStack { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+.automationBadge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px;
+  background: #ede9fe; border: 1px solid #c4b5fd; color: #5b21b6;
+  font-size: 11px; font-weight: 700; line-height: 1.4; white-space: nowrap;
+}

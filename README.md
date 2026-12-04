@@ -39,6 +39,23 @@ The existing `backend/data/profiles.json` profile store is not rewritten by acco
 
 The JSON-based user and profile stores and in-memory sessions are intended for local development. Before production or multi-user deployment, move account/profile storage to a persistent database and sessions to a shared persistent session store.
 
+## LinkedIn Automation Fetch (Admin / Sub Admin)
+
+On the **Lead List** page, Admin and Sub Admin see a **LinkedIn Automation Fetch** panel. Enter a **City** and **Company name** (optional: job title, max profiles 10/25/50) and click **Fetch Profiles**.
+
+How it works (`POST /api/automation/fetch`):
+1. SignalHire **Search API** (`candidate/searchByQuery` + `scrollSearch`) finds people currently at that company in that city. Search does not use contact credits; it counts against SignalHire's daily search quota.
+2. Profiles already in the Lead List (same SignalHire UID) are skipped before enrichment, so no credit is spent twice. After enrichment, a profile that matches an existing one by LinkedIn URL or name is also skipped; existing profiles are never modified.
+3. New profiles are fetched in batches of 25 from the SignalHire **Person API** (`withoutWaterfall`, cached contacts). One standard credit per matched profile.
+4. Each new profile is saved with `fetchedVia: "automation"`, `source: "LinkedIn Automation"` and the search used (`automationQuery`). The Lead List shows a **By Automation** label under the LinkedIn icon.
+
+Requirements:
+- `SIGNALHIRE_API_KEY` in the backend environment (same key as the existing contact reveal).
+- **Search API access must be enabled on the SignalHire account** (request it from SignalHire support / Integrations & API). Without it the panel shows "Search API is not enabled for this SignalHire account."
+- City: type the city name (e.g. `Chennai`); the backend sends `Chennai, India`. Type a full value with a comma (e.g. `Bengaluru, Karnataka, India`) to send it as is.
+
+This feature uses SignalHire's licensed data. It does not log in to LinkedIn or automate the LinkedIn website.
+
 ## Local development
 
 Backend setup:
