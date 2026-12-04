@@ -287,6 +287,61 @@ function friendlySignalHireError(status, bodyText, stage) {
   return `SignalHire API error (${status}): ${detail}`;
 }
 
+// ----------------------------------------------------
+// City -> coordinates fallback for the Search API
+// ----------------------------------------------------
+
+const CITY_RADIUS_KM = 25;
+
+// Common Tamil Nadu and Indian business cities (lat, lng). Keys are lower-case.
+const KNOWN_CITIES = {
+  madurai: [9.9252, 78.1198], chennai: [13.0827, 80.2707], madras: [13.0827, 80.2707],
+  coimbatore: [11.0168, 76.9558], kovai: [11.0168, 76.9558], tiruchirappalli: [10.7905, 78.7047],
+  trichy: [10.7905, 78.7047], tiruchi: [10.7905, 78.7047], salem: [11.6643, 78.146],
+  tirunelveli: [8.7139, 77.7567], tiruppur: [11.1085, 77.3411], tirupur: [11.1085, 77.3411],
+  erode: [11.341, 77.7172], vellore: [12.9165, 79.1325], thoothukudi: [8.7642, 78.1348],
+  tuticorin: [8.7642, 78.1348], thanjavur: [10.787, 79.1378], dindigul: [10.3673, 77.9803],
+  karur: [10.9601, 78.0766], sivakasi: [9.4533, 77.8024], virudhunagar: [9.568, 77.9624],
+  sivaganga: [9.8433, 78.4809], ramanathapuram: [9.3639, 78.8395], theni: [10.0104, 77.4768],
+  nagercoil: [8.1833, 77.4119], kanyakumari: [8.0883, 77.5385], hosur: [12.7409, 77.8253],
+  kanchipuram: [12.8342, 79.7036], chengalpattu: [12.6819, 79.9888], cuddalore: [11.748, 79.7714],
+  pondicherry: [11.9416, 79.8083], puducherry: [11.9416, 79.8083], kumbakonam: [10.9617, 79.3881],
+  pudukkottai: [10.3833, 78.8001], namakkal: [11.2189, 78.1674], krishnagiri: [12.5186, 78.2137],
+  ooty: [11.4102, 76.695], karaikudi: [10.0735, 78.7732],
+  bengaluru: [12.9716, 77.5946], bangalore: [12.9716, 77.5946], hyderabad: [17.385, 78.4867],
+  mumbai: [19.076, 72.8777], pune: [18.5204, 73.8567], delhi: [28.6139, 77.209],
+  "new delhi": [28.6139, 77.209], noida: [28.5355, 77.391], gurugram: [28.4595, 77.0266],
+  gurgaon: [28.4595, 77.0266], kolkata: [22.5726, 88.3639], ahmedabad: [23.0225, 72.5714],
+  kochi: [9.9312, 76.2673], cochin: [9.9312, 76.2673], thiruvananthapuram: [8.5241, 76.9366],
+  trivandrum: [8.5241, 76.9366], mysuru: [12.2958, 76.6394], mysore: [12.2958, 76.6394],
+  visakhapatnam: [17.6868, 83.2185], jaipur: [26.9124, 75.7873], chandigarh: [30.7333, 76.7794]
+};
+
+/** Resolve "Madurai" / "Madurai, India" to coordinates: built-in list first, then OpenStreetMap. */
+export async function resolveCityCoordinates(city, country = "India") {
+  const cityName = String(city || "").split(",")[0].trim();
+  if (!cityName) return null;
+  const known = KNOWN_CITIES[cityName.toLowerCase()];
+  if (known) return { latitude: known[0], longitude: known[1], label: cityName };
+
+  try {
+    const query = String(city).includes(",") ? String(city) : `${cityName}, ${country || "India"}`;
+    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
+    const response = await fetch(url, {
+      headers: { "User-Agent": "ProfileDesk-LeadCRM/1.0 (Mary Ann Elite Properties)", "Accept-Language": "en" },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) return null;
+    const [hit] = await response.json();
+    if (!hit) return null;
+    const latitude = Number(hit.lat), longitude = Number(hit.lon);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+    return { latitude, longitude, label: cityName };
+  } catch {
+    return null;
+  }
+}
+
 /** Quote a value for SignalHire's boolean query syntax so multi-word names match as a phrase. */
 function asPhrase(value) {
   const clean = String(value || "").replace(/"/g, "").trim();
@@ -317,11 +372,25 @@ export async function searchSignalHireProfiles({ city, company, title = "", coun
   };
   if (String(title || "").trim()) body.currentTitle = asPhrase(title);
 
-  const first = await fetch(`${SIGNALHIRE_BASE}/candidate/searchByQuery`, {
+  const postSearch = (payload) => fetch(`${SIGNALHIRE_BASE}/candidate/searchByQuery`, {
     method: "POST",
     headers: { apikey: apiKey, "Content-Type": "application/json" },
-    body: JSON.stringify(body)
+    body: JSON.stringify(payload)
   });
+
+  let first = await postSearch(body);
+  let geo = null;
+
+  // SignalHire cannot resolve some Indian city names (e.g. "Madurai, India").
+  // Retry once with the city's coordinates, which skip text resolution.
+  if (first.status === 422) {
+    const errorText = await first.text();
+    if (!/location/i.test(errorText)) throw new Error(friendlySignalHireError(422, errorText, "search"));
+    geo = await resolveCityCoordinates(city, country);
+    if (!geo) throw new Error(friendlySignalHireError(422, errorText, "search"));
+    const { location: _unused, ...rest } = body;
+    first = await postSearch({ ...rest, latitude: geo.latitude, longitude: geo.longitude, radius: CITY_RADIUS_KM });
+  }
   if (!first.ok) throw new Error(friendlySignalHireError(first.status, await first.text(), "search"));
 
   const data = await first.json();
@@ -345,7 +414,8 @@ export async function searchSignalHireProfiles({ city, company, title = "", coun
     scrollId = page.scrollId;
   }
 
-  return { total, location: body.location, profiles: collected.slice(0, wanted) };
+  const location = geo ? `${geo.label} (${CITY_RADIUS_KM} km radius)` : body.location;
+  return { total, location, profiles: collected.slice(0, wanted) };
 }
 
 /**
