@@ -950,6 +950,55 @@ app.put("/api/profiles/:id", auth.requireAuth, async (req, res, next) => {
 });
 
 /**
+ * POST /api/profiles/bulk-delete
+ * Body: { profileIds: [] }
+ * Admin: profiles not saved by a Sub Admin and not assigned (Admin Lead List).
+ * Sub Admin: only their own unassigned profiles ("Assigned by Own" tab), including automation fetches.
+ * Employees cannot bulk delete. Profiles outside these rules are skipped, never deleted.
+ */
+app.post("/api/profiles/bulk-delete", auth.requireAuth, async (req, res, next) => {
+  try {
+    const role = req.authUser.role;
+    if (role !== "Admin" && role !== "Sub Admin") {
+      return res.status(403).json({ message: "Only Admin and Sub Admin can bulk delete profiles." });
+    }
+
+    const ids = Array.isArray(req.body?.profileIds)
+      ? [...new Set(req.body.profileIds.map((id) => String(id)).filter(Boolean))]
+      : [];
+    if (!ids.length) return res.status(400).json({ message: "Select at least one profile to delete." });
+    if (ids.length > 1000) return res.status(400).json({ message: "You can delete up to 1000 profiles at a time." });
+
+    const profiles = await readProfiles();
+    const wanted = new Set(ids);
+    const canDelete = (profile) => {
+      if (profile.assignment) return false;
+      if (role === "Admin") return profile.createdByRole !== "Sub Admin";
+      return profile.createdById === req.authUser.id;
+    };
+
+    const deleteIds = new Set(
+      profiles.filter((profile) => wanted.has(String(profile.id)) && canDelete(profile)).map((profile) => String(profile.id))
+    );
+    if (!deleteIds.size) {
+      return res.status(403).json({ message: "None of the selected profiles can be deleted by you." });
+    }
+
+    await writeProfiles(profiles.filter((profile) => !deleteIds.has(String(profile.id))));
+    const skipped = ids.length - deleteIds.size;
+    res.json({
+      success: true,
+      deleted: deleteIds.size,
+      deletedIds: [...deleteIds],
+      skipped,
+      message: `${deleteIds.size} profile(s) deleted.${skipped ? ` ${skipped} skipped (no permission or not found).` : ""}`
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
  * DELETE /api/profiles/:id
  */
 app.delete("/api/profiles/:id", auth.requireAuth, async (req, res, next) => {
