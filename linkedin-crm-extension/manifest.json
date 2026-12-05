@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LinkedIn Contact Finder",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "description": "View LinkedIn profile details and reveal available contact information.",
   "permissions": [
     "storage"
