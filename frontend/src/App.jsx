@@ -1,9 +1,44 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Search, Linkedin, RefreshCw, Users, CheckCircle2, AlertCircle, DownloadCloud, LogIn, LogOut, UserRound, Save, Home, ContactRound, BriefcaseBusiness, Settings, MapPin, Mail, Phone, SlidersHorizontal, ChevronDown, MoreHorizontal, FileSpreadsheet, FileText, ListTodo, Bot } from "lucide-react";
+import { Search, Linkedin, RefreshCw, Users, CheckCircle2, AlertCircle, DownloadCloud, LogIn, LogOut, UserRound, Save, Home, ContactRound, BriefcaseBusiness, Settings, MapPin, Mail, Phone, SlidersHorizontal, ChevronDown, MoreHorizontal, FileSpreadsheet, FileText, ListTodo, Bot, Trash2 } from "lucide-react";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const API = API_BASE + "/api";
 const API_ORIGIN = API_BASE;
+
+const EXPERIENCE_RANGES = [
+  { value: "0-2", label: "0 - 2 years", min: 0, max: 2 },
+  { value: "2-5", label: "2 - 5 years", min: 2, max: 5 },
+  { value: "5-10", label: "5 - 10 years", min: 5, max: 10 },
+  { value: "10-15", label: "10 - 15 years", min: 10, max: 15 },
+  { value: "15+", label: "15+ years", min: 15, max: Infinity }
+];
+
+/** Total work experience in years: SignalHire's experienceYears, else from the earliest job start date. */
+function getExperienceYears(profile) {
+  const direct = Number(profile?.experienceYears);
+  if (profile?.experienceYears !== "" && profile?.experienceYears !== null && Number.isFinite(direct) && direct >= 0) return direct;
+  const nowYear = new Date().getFullYear() + new Date().getMonth() / 12;
+  const starts = (Array.isArray(profile?.experiences) ? profile.experiences : [])
+    .map((item) => {
+      const text = String(item?.started || "");
+      const year = text.match(/(19|20)\d{2}/);
+      if (!year) return null;
+      const month = text.match(/(?:19|20)\d{2}-(\d{1,2})/);
+      return Number(year[0]) + (month ? (Number(month[1]) - 1) / 12 : 0);
+    })
+    .filter((value) => value !== null && value <= nowYear);
+  if (!starts.length) return null;
+  return Math.max(0, Math.round((nowYear - Math.min(...starts)) * 10) / 10);
+}
+
+function matchesExperienceFilter(profile, filterValue) {
+  if (!filterValue || filterValue === "all") return true;
+  const years = getExperienceYears(profile);
+  if (filterValue === "unknown") return years === null;
+  const range = EXPERIENCE_RANGES.find((item) => item.value === filterValue);
+  if (!range || years === null) return false;
+  return years >= range.min && (range.max === Infinity ? true : years < range.max);
+}
 
 export default function App() {
   const [profiles, setProfiles] = useState([]);
@@ -53,8 +88,10 @@ export default function App() {
   const [deleting, setDeleting] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
-  const [filters, setFilters] = useState({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all" });
+  const [filters, setFilters] = useState({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all", experience: "all" });
   const [selectedProfiles, setSelectedProfiles] = useState([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [exportMenuFor, setExportMenuFor] = useState(null);
   const [exportMenuPosition, setExportMenuPosition] = useState({ left: 0, top: 0 });
   const [exportingFormat, setExportingFormat] = useState("");
@@ -279,7 +316,8 @@ export default function App() {
         && (!filters.title || title.includes(filters.title.toLowerCase()))
         && (!filters.industry || String(profile.industry || "").toLowerCase().includes(filters.industry.toLowerCase()))
         && (filters.revealed === "all" || (filters.revealed === "yes" ? hasContact : !hasContact))
-        && (filters.status === "all" || (filters.status === "active" ? active : !active));
+        && (filters.status === "all" || (filters.status === "active" ? active : !active))
+        && matchesExperienceFilter(profile, filters.experience);
     });
   }, [tabProfiles, search, filters, authUser, leadAssignedToFilter, leadAssignedByFilter, leadDateFilter, leadTodayOnly]);
 
@@ -346,6 +384,29 @@ export default function App() {
       setNotice(result.message || "Profiles assigned successfully.");
     } catch (err) { setError(err.message || "Unable to assign profiles."); }
     finally { setAssigning(false); }
+  }
+
+  const canBulkDelete = authUser?.role === "Admin" || (authUser?.role === "Sub Admin" && leadTab === "own");
+
+  const bulkDeleteIds = useMemo(() => {
+    const visible = new Set(filtered.filter(canSelectProfile).map(item => String(item.id)));
+    return selectedProfiles.filter(id => visible.has(String(id)));
+  }, [filtered, selectedProfiles, authUser, leadTab]);
+
+  async function bulkDeleteSelectedProfiles() {
+    if (!bulkDeleteIds.length) return;
+    setBulkDeleting(true); setError(""); setNotice("");
+    try {
+      const response = await fetch(`${API}/profiles/bulk-delete`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ profileIds: bulkDeleteIds }) });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || "Bulk delete failed.");
+      const removed = new Set((result.deletedIds || []).map(String));
+      setProfiles(current => current.filter(item => !removed.has(String(item.id))));
+      setSelectedProfiles([]);
+      setBulkDeleteOpen(false);
+      setNotice(result.message || "Profiles deleted successfully.");
+    } catch (err) { setError(err.message || "Unable to delete profiles."); setBulkDeleteOpen(false); }
+    finally { setBulkDeleting(false); }
   }
 
   async function runAutomationFetch(event) {
@@ -846,7 +907,7 @@ async function confirmDelete() {
 
       <div className="leadWorkspace">
         <aside className="filterPanel">
-          <div className="filterPanelHeading"><div><SlidersHorizontal size={16}/><strong>Filters</strong></div><button type="button" onClick={() => { setFilters({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all" }); setSearch(""); setLeadAssignedToFilter("all"); setLeadAssignedByFilter("all"); setLeadDateFilter(""); setLeadTodayOnly(false); setCurrentPage(1); }}>Clear all</button></div>
+          <div className="filterPanelHeading"><div><SlidersHorizontal size={16}/><strong>Filters</strong></div><button type="button" onClick={() => { setFilters({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all", experience: "all" }); setSearch(""); setLeadAssignedToFilter("all"); setLeadAssignedByFilter("all"); setLeadDateFilter(""); setLeadTodayOnly(false); setCurrentPage(1); }}>Clear all</button></div>
           <div className="filterFields">
             <label><span>Contact name</span><input value={filters.name} onChange={e => setFilters(v => ({ ...v, name: e.target.value }))} placeholder="Contact name"/></label>
             <label><span>Contact location</span><input value={filters.location} onChange={e => setFilters(v => ({ ...v, location: e.target.value }))} placeholder="Contact location"/></label>
@@ -860,7 +921,7 @@ async function confirmDelete() {
             {authUser.role === "Employee" && leadTab === "own" && <label><span>Assigned By</span><select value={leadAssignedByFilter} onChange={e => { setLeadAssignedByFilter(e.target.value); setCurrentPage(1); }}><option value="all">All Sub Admins</option>{assignableUsers.filter(user => user.role === "Sub Admin").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>}
             <label><span>Date</span><input type="date" value={leadDateFilter} onChange={e => { setLeadDateFilter(e.target.value); setCurrentPage(1); }}/></label>
             <label className="leadTodayFilter"><input type="checkbox" checked={leadTodayOnly} onChange={e => { setLeadTodayOnly(e.target.checked); setCurrentPage(1); }}/>Today</label>
-            <label><span>By revealed contacts</span><select value={filters.revealed} onChange={e => setFilters(v => ({ ...v, revealed: e.target.value }))}><option value="all">All contacts</option><option value="yes">With contact details</option><option value="no">Without contact details</option></select></label>
+            <label><span>By work experience</span><select value={filters.experience} onChange={e => { setFilters(v => ({ ...v, experience: e.target.value })); setCurrentPage(1); }}><option value="all">All experience</option>{EXPERIENCE_RANGES.map(range => <option key={range.value} value={range.value}>{range.label}</option>)}<option value="unknown">Not available</option></select></label><label><span>By revealed contacts</span><select value={filters.revealed} onChange={e => setFilters(v => ({ ...v, revealed: e.target.value }))}><option value="all">All contacts</option><option value="yes">With contact details</option><option value="no">Without contact details</option></select></label>
             <label><span>By profile status</span><select value={filters.status} onChange={e => setFilters(v => ({ ...v, status: e.target.value }))}><option value="all">All profiles</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
           </div>
           <button className="filterSearchBtn" type="button" onClick={() => setCurrentPage(1)}><Search size={16}/> SEARCH</button>
@@ -896,7 +957,7 @@ async function confirmDelete() {
 
       <section className="tablePanel">
         {(authUser.role === "Sub Admin" || authUser.role === "Employee") && <div className="leadTabs"><button type="button" className={leadTab === "admin" ? "active" : ""} onClick={() => { setLeadTab("admin"); setSelectedProfiles([]); setCurrentPage(1); }}>Assigned by Admin</button><button type="button" className={leadTab === "own" ? "active" : ""} onClick={() => { setLeadTab("own"); setSelectedProfiles([]); setCurrentPage(1); }}>{authUser.role === "Sub Admin" ? "Assigned by Own" : "Assigned by Sub Admin"}</button></div>}
-        <div className="tableToolbar"><div><h2>Lead List</h2><p>{filtered.length} profiles</p></div><div className="toolbarActions">{(authUser.role === "Admin" || authUser.role === "Sub Admin") && <div className="assignmentControls"><span>{selectedProfiles.length} selected</span><select value={assignedToId} onChange={(event) => setAssignedToId(event.target.value)}><option value="">Assigned To</option>{assignableUsers.map((user) => <option key={user.id} value={user.id}>{user.name} ({user.role})</option>)}</select><button className="primaryBtn" type="button" onClick={assignSelectedProfiles} disabled={assigning || !selectedProfiles.length || !assignedToId}>{assigning ? "Submitting..." : "Submit"}</button></div>}<div className="searchBox"><Search size={17}/><input value={search} onChange={(event) =>{ setSearch(event.target.value);setCurrentPage(1);}} placeholder="Search name, designation, company, email, phone..." /></div><button className="iconBtn" onClick={() => loadProfiles()} title="Refresh" type="button"><RefreshCw size={17}/></button></div></div>
+        <div className="tableToolbar"><div><h2>Lead List</h2><p>{filtered.length} profiles</p></div><div className="toolbarActions">{(authUser.role === "Admin" || authUser.role === "Sub Admin") && <div className="assignmentControls"><span>{selectedProfiles.length} selected</span><select value={assignedToId} onChange={(event) => setAssignedToId(event.target.value)}><option value="">Assigned To</option>{assignableUsers.map((user) => <option key={user.id} value={user.id}>{user.name} ({user.role})</option>)}</select><button className="primaryBtn" type="button" onClick={assignSelectedProfiles} disabled={assigning || !selectedProfiles.length || !assignedToId}>{assigning ? "Submitting..." : "Submit"}</button>{canBulkDelete && <button className="bulkDeleteBtn" type="button" onClick={() => setBulkDeleteOpen(true)} disabled={bulkDeleting || !bulkDeleteIds.length} title="Delete selected profiles"><Trash2 size={15}/>Delete{bulkDeleteIds.length ? ` (${bulkDeleteIds.length})` : ""}</button>}</div>}<div className="searchBox"><Search size={17}/><input value={search} onChange={(event) =>{ setSearch(event.target.value);setCurrentPage(1);}} placeholder="Search name, designation, company, email, phone..." /></div><button className="iconBtn" onClick={() => loadProfiles()} title="Refresh" type="button"><RefreshCw size={17}/></button></div></div>
 
 {viewingProfile && (
   <div className="modalBackdrop" onClick={() => setViewingProfile(null)}>
@@ -1162,6 +1223,20 @@ async function confirmDelete() {
 )}
 
 
+{bulkDeleteOpen && (
+  <div className="modalBackdrop" onClick={() => !bulkDeleting && setBulkDeleteOpen(false)}>
+    <div className="deleteConfirmModal" onClick={e => e.stopPropagation()}>
+      <div className="deleteIcon"><Trash2 size={26}/></div>
+      <h2>Delete {bulkDeleteIds.length} Profile{bulkDeleteIds.length === 1 ? "" : "s"}?</h2>
+      <p>Are you sure you want to delete the <strong>{bulkDeleteIds.length} selected profile{bulkDeleteIds.length === 1 ? "" : "s"}</strong>?</p>
+      <p className="deleteWarning">This action cannot be undone. The profiles will be permanently removed.</p>
+      <div className="deleteModalActions">
+        <button type="button" className="cancelDeleteBtn" disabled={bulkDeleting} onClick={() => setBulkDeleteOpen(false)}>Cancel</button>
+        <button type="button" className="confirmDeleteBtn" disabled={bulkDeleting} onClick={bulkDeleteSelectedProfiles}>{bulkDeleting ? "Deleting..." : "Yes, Delete All"}</button>
+      </div>
+    </div>
+  </div>
+)}
 {deletingProfile && (
   <div
     className="modalBackdrop"
