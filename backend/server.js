@@ -60,7 +60,10 @@ const corsBase = {
 app.use(
   cors((req, callback) => {
     const origin = req.headers.origin;
-    if (!origin || allowedOrigins.has(origin) || isSameOrigin(req, origin)) {
+    // The extension is installed with "Load unpacked", so every computer gets its own extension ID.
+    // Allow any Chrome extension: it signs in with a Bearer token from Admin/Sub Admin PIN login.
+    const isChromeExtension = /^chrome-extension:\/\/[a-p]{32}$/.test(String(origin || ""));
+    if (!origin || allowedOrigins.has(origin) || isSameOrigin(req, origin) || isChromeExtension) {
       return callback(null, { ...corsBase, origin: true });
     }
     return callback(new Error("Origin is not allowed by CORS."));
