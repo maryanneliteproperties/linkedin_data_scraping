@@ -1025,3 +1025,26 @@ body{background:#f5f6f8}
 }
 .bulkDeleteBtn:hover:not(:disabled) { background: #fee2e2; border-color: #f87171; }
 .bulkDeleteBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---------- Lead List: Import ---------- */
+.heroWithAction { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.importBtn {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 18px; border-radius: 10px;
+  border: 1px solid #0a66c2; background: #0a66c2; color: #fff;
+  font-size: 14px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+.importBtn:hover { background: #004182; border-color: #004182; }
+.importModal {
+  width: min(460px, calc(100vw - 32px)); background: #fff; border-radius: 16px;
+  padding: 26px 26px 22px; box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25); text-align: center;
+}
+.importModal h2 { margin: 10px 0 4px; font-size: 20px; color: #0f172a; }
+.importModal p { margin: 8px 0; color: #475569; font-size: 14px; line-height: 1.5; }
+.importModal .successBox, .importModal .errorBox { margin: 12px 0 4px; text-align: left; }
+.importModalIcon {
+  width: 52px; height: 52px; margin: 0 auto; border-radius: 14px;
+  display: flex; align-items: center; justify-content: center; background: #e8f1fb; color: #0a66c2;
+}
+.importFileName { font-weight: 600; color: #0f172a !important; word-break: break-all; }

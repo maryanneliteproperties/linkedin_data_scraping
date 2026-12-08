@@ -1038,10 +1038,18 @@ app.delete("/api/profiles/:id", auth.requireAuth, async (req, res, next) => {
 
 /**
  * POST /api/profiles/import
- * Bulk import profiles
+ * Body: { profiles: [] } (or a bare array). Admin and Sub Admin.
+ * Imports profiles from a file (e.g. SignalHire CSV export, parsed in the browser).
+ * Duplicates are skipped, never merged: SignalHire UID, LinkedIn URL or name match an
+ * existing profile or an earlier row of the same file. A LinkedIn URL is optional here.
  */
-app.post("/api/profiles/import", auth.requireAuth, auth.requireAdmin, async (req, res, next) => {
+app.post("/api/profiles/import", auth.requireAuth, async (req, res, next) => {
   try {
+    const role = req.authUser.role;
+    if (role !== "Admin" && role !== "Sub Admin") {
+      return res.status(403).json({ message: "Only Admin and Sub Admin can import profiles." });
+    }
+
     const incomingList = Array.isArray(req.body)
       ? req.body
       : Array.isArray(req.body?.profiles)
@@ -1051,32 +1059,54 @@ app.post("/api/profiles/import", auth.requireAuth, auth.requireAdmin, async (req
     if (incomingList.length === 0) {
       return res.status(400).json({ message: "An array of profiles is required for import." });
     }
-
-    const existingProfiles = await readProfiles();
-    let importedCount = 0;
-    let updatedCount = 0;
-
-    for (const raw of incomingList) {
-      const normalized = normalizeProfile(raw, Date.now() + Math.floor(Math.random() * 1000));
-      if (validateProfile(normalized)) continue;
-
-      const dupIdx = duplicateIndex(existingProfiles, normalized);
-      if (dupIdx !== -1) {
-        existingProfiles[dupIdx] = mergeExistingProfile(existingProfiles[dupIdx], normalized);
-        updatedCount++;
-      } else {
-        existingProfiles.push(normalized);
-        importedCount++;
-      }
+    if (incomingList.length > 2000) {
+      return res.status(400).json({ message: "Import up to 2000 profiles at a time." });
     }
 
-    await writeProfiles(existingProfiles);
+    const existingProfiles = await readProfiles();
+    const usedIds = new Set(existingProfiles.map((p) => Number(p.id)));
+    let nextId = Date.now();
+    const freshId = () => { while (usedIds.has(nextId)) nextId += 1; usedIds.add(nextId); return nextId; };
+    const now = new Date().toISOString();
+
+    let importedCount = 0;
+    let duplicateCount = 0;
+    let invalidCount = 0;
+    const duplicates = [];
+
+    for (const raw of incomingList) {
+      if (!raw || typeof raw !== "object") { invalidCount++; continue; }
+      const normalized = normalizeProfile(raw, freshId());
+      if (!normalized.name || normalized.name === "Not Available") { invalidCount++; continue; }
+
+      if (duplicateIndex(existingProfiles, normalized) !== -1) {
+        duplicateCount++;
+        if (duplicates.length < 50) duplicates.push(normalized.name);
+        continue;
+      }
+
+      normalized.source = asText(raw.source) || "File Import";
+      normalized.fetchedVia = "import";
+      normalized.createdAt = now;
+      normalized.assignment = null;
+      normalized.assignmentHistory = [];
+      normalized.createdById = req.authUser.id;
+      normalized.createdByName = req.authUser.name;
+      normalized.createdByRole = role;
+      existingProfiles.unshift(normalized);
+      importedCount++;
+    }
+
+    if (importedCount) await writeProfiles(existingProfiles);
 
     res.json({
       success: true,
       imported: importedCount,
-      updated: updatedCount,
-      total: existingProfiles.length
+      duplicates: duplicateCount,
+      duplicateNames: duplicates,
+      invalid: invalidCount,
+      total: existingProfiles.length,
+      message: `${importedCount} profile(s) imported. ${duplicateCount} duplicate(s) skipped.${invalidCount ? ` ${invalidCount} row(s) without a name skipped.` : ""}`
     });
   } catch (error) {
     next(error);
