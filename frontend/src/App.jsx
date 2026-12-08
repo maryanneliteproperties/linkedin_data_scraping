@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Search, Linkedin, RefreshCw, Users, CheckCircle2, AlertCircle, DownloadCloud, LogIn, LogOut, UserRound, Save, Home, ContactRound, BriefcaseBusiness, Settings, MapPin, Mail, Phone, SlidersHorizontal, ChevronDown, MoreHorizontal, FileSpreadsheet, FileText, ListTodo, Bot, Trash2 } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Search, Linkedin, RefreshCw, Users, CheckCircle2, AlertCircle, DownloadCloud, LogIn, LogOut, UserRound, Save, Home, ContactRound, BriefcaseBusiness, Settings, MapPin, Mail, Phone, SlidersHorizontal, ChevronDown, MoreHorizontal, FileSpreadsheet, FileText, ListTodo, Bot, Trash2, Upload } from "lucide-react";
+import { profilesFromCsv } from "./csvImport.js";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 const API = API_BASE + "/api";
@@ -91,6 +92,8 @@ export default function App() {
   const [filters, setFilters] = useState({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all", experience: "all" });
   const [selectedProfiles, setSelectedProfiles] = useState([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const importInputRef = useRef(null);
+  const [importState, setImportState] = useState(null); // { fileName, format, profiles, skippedRows, busy, result, error }
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [exportMenuFor, setExportMenuFor] = useState(null);
   const [exportMenuPosition, setExportMenuPosition] = useState({ left: 0, top: 0 });
@@ -407,6 +410,52 @@ export default function App() {
       setNotice(result.message || "Profiles deleted successfully.");
     } catch (err) { setError(err.message || "Unable to delete profiles."); setBulkDeleteOpen(false); }
     finally { setBulkDeleting(false); }
+  }
+
+  const canImport = authUser?.role === "Admin" || authUser?.role === "Sub Admin";
+
+  async function handleImportFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!/\.csv$/i.test(file.name)) {
+      setImportState({ fileName: file.name, profiles: [], error: "Please choose a .csv file (e.g. a SignalHire export)." });
+      return;
+    }
+    try {
+      const text = await file.text();
+      const parsed = profilesFromCsv(text);
+      setImportState({
+        fileName: file.name,
+        ...parsed,
+        error: parsed.profiles.length ? "" : "No profiles with a name were found in this file."
+      });
+    } catch (err) {
+      setImportState({ fileName: file.name, profiles: [], error: err.message || "Could not read this file." });
+    }
+  }
+
+  async function confirmImport() {
+    if (!importState?.profiles?.length) return;
+    setImportState(v => ({ ...v, busy: true, error: "" }));
+    const totals = { imported: 0, duplicates: 0, invalid: 0 };
+    try {
+      const batchSize = 200;
+      for (let i = 0; i < importState.profiles.length; i += batchSize) {
+        const batch = importState.profiles.slice(i, i + batchSize);
+        const response = await fetch(`${API}/profiles/import`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify({ profiles: batch }) });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.message || "Import failed.");
+        totals.imported += result.imported || 0;
+        totals.duplicates += result.duplicates || 0;
+        totals.invalid += result.invalid || 0;
+      }
+      setImportState(v => ({ ...v, busy: false, result: totals }));
+      await loadProfiles(false);
+    } catch (err) {
+      setImportState(v => ({ ...v, busy: false, result: totals.imported ? totals : null, error: err.message || "Import failed." }));
+      if (totals.imported) await loadProfiles(false);
+    }
   }
 
   async function runAutomationFetch(event) {
@@ -891,8 +940,14 @@ async function confirmDelete() {
 
       {activePage === "leads" ? (
         <>
-      <section className="hero">
+      <section className="hero heroWithAction">
         <div><p className="eyebrow">LINKEDIN CONTACTS</p><h1>Lead List</h1><p className="subtext">Manage saved LinkedIn profiles and contact details.</p></div>
+        {canImport && (
+          <>
+            <button type="button" className="importBtn" onClick={() => importInputRef.current?.click()}><Upload size={16}/>Import</button>
+            <input ref={importInputRef} type="file" accept=".csv,text/csv" hidden onChange={handleImportFile}/>
+          </>
+        )}
       </section>
       {/* <form className="extractPanel" onSubmit={extractProfile}>
         <div className="extractHeading"><div><h2>Extract LinkedIn Profile</h2><p>Other members' profile extraction requires separate LinkedIn-approved API access.</p></div><span className="extractIcon"><DownloadCloud size={20}/></span></div>
@@ -1223,6 +1278,32 @@ async function confirmDelete() {
 )}
 
 
+{importState && (
+  <div className="modalBackdrop" onClick={() => !importState.busy && setImportState(null)}>
+    <div className="importModal" onClick={e => e.stopPropagation()}>
+      <div className="importModalIcon"><FileSpreadsheet size={24}/></div>
+      <h2>Import Profiles</h2>
+      <p className="importFileName">{importState.fileName}</p>
+      {!importState.result && importState.profiles?.length > 0 && (
+        <p><strong>{importState.profiles.length}</strong> profile{importState.profiles.length === 1 ? "" : "s"} found{importState.format === "signalhire" ? " (SignalHire export)" : ""}. Name, title, company, location, emails, phones and work experience will be imported. Profiles already in the Lead List are skipped.{importState.skippedRows ? ` ${importState.skippedRows} row(s) without a name will be ignored.` : ""}</p>
+      )}
+      {importState.result && (
+        <div className="successBox"><CheckCircle2 size={15}/><span>{importState.result.imported} imported · {importState.result.duplicates} duplicate{importState.result.duplicates === 1 ? "" : "s"} skipped{importState.result.invalid ? ` · ${importState.result.invalid} invalid` : ""}</span></div>
+      )}
+      {importState.error && <div className="errorBox"><AlertCircle size={15}/>{importState.error}</div>}
+      <div className="deleteModalActions">
+        {importState.result ? (
+          <button type="button" className="primaryBtn" onClick={() => setImportState(null)}>Done</button>
+        ) : (
+          <>
+            <button type="button" className="cancelDeleteBtn" disabled={importState.busy} onClick={() => setImportState(null)}>Cancel</button>
+            {importState.profiles?.length > 0 && <button type="button" className="primaryBtn" disabled={importState.busy} onClick={confirmImport}>{importState.busy ? "Importing..." : `Import ${importState.profiles.length}`}</button>}
+          </>
+        )}
+      </div>
+    </div>
+  </div>
+)}
 {bulkDeleteOpen && (
   <div className="modalBackdrop" onClick={() => !bulkDeleting && setBulkDeleteOpen(false)}>
     <div className="deleteConfirmModal" onClick={e => e.stopPropagation()}>
