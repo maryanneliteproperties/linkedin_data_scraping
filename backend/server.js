@@ -359,13 +359,31 @@ function mergeExistingProfile(existing, incoming) {
  * Supabase persistence for profile records.
  * Profile payloads remain JSONB so the existing API shape is unchanged.
  */
+const PROFILE_PAGE_SIZE = 1000; // Supabase returns at most 1000 rows per request
+const PROFILE_WRITE_CHUNK = 500;
+
+/** Read ALL profiles, page by page. (A single select stops at 1000 rows.) */
 async function readProfiles() {
-  const { data, error } = await supabase.from("profiles").select("data").order("id", { ascending: false });
-  if (error) throw error;
-  return (data || []).map((row) => row.data).filter((item) => item && typeof item === "object");
+  const all = [];
+  for (let from = 0; ; from += PROFILE_PAGE_SIZE) {
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("data")
+      .order("id", { ascending: false })
+      .range(from, from + PROFILE_PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data || [];
+    all.push(...rows);
+    if (rows.length < PROFILE_PAGE_SIZE) break;
+  }
+  return all.map((row) => row.data).filter((item) => item && typeof item === "object");
 }
 
-async function writeProfiles(profiles) {
+/**
+ * Save profiles (insert or update). Never deletes anything implicitly.
+ * Rows are removed only when their IDs are passed in `removedIds`.
+ */
+async function writeProfiles(profiles, { removedIds = [] } = {}) {
   const rows = profiles.map((profile) => ({
     id: Number(profile.id),
     data: profile,
@@ -376,14 +394,14 @@ async function writeProfiles(profiles) {
     throw new Error("Profile ID must be a safe integer before saving to Supabase.");
   }
 
-  if (rows.length) {
-    const { error } = await supabase.from("profiles").upsert(rows, { onConflict: "id" });
+  for (let i = 0; i < rows.length; i += PROFILE_WRITE_CHUNK) {
+    const { error } = await supabase.from("profiles").upsert(rows.slice(i, i + PROFILE_WRITE_CHUNK), { onConflict: "id" });
     if (error) throw error;
-    const ids = rows.map((row) => row.id);
-    const { error: deleteError } = await supabase.from("profiles").delete().not("id", "in", "(" + ids.join(",") + ")");
-    if (deleteError) throw deleteError;
-  } else {
-    const { error } = await supabase.from("profiles").delete().gte("id", 0);
+  }
+
+  const ids = [...new Set(removedIds.map(Number).filter(Number.isSafeInteger))];
+  for (let i = 0; i < ids.length; i += PROFILE_WRITE_CHUNK) {
+    const { error } = await supabase.from("profiles").delete().in("id", ids.slice(i, i + PROFILE_WRITE_CHUNK));
     if (error) throw error;
   }
 }
@@ -1031,7 +1049,7 @@ app.post("/api/profiles/bulk-delete", auth.requireAuth, async (req, res, next) =
       return res.status(403).json({ message: "None of the selected profiles can be deleted by you." });
     }
 
-    await writeProfiles(profiles.filter((profile) => !deleteIds.has(String(profile.id))));
+    await writeProfiles([], { removedIds: [...deleteIds] });
     const skipped = ids.length - deleteIds.size;
     res.json({
       success: true,
@@ -1073,7 +1091,7 @@ app.delete("/api/profiles/:id", auth.requireAuth, async (req, res, next) => {
       return res.status(404).json({ message: "Profile not found." });
     }
 
-    await writeProfiles(filtered);
+    await writeProfiles([], { removedIds: [req.params.id] });
     res.json({ success: true, message: "Profile deleted successfully." });
   } catch (error) {
     next(error);
