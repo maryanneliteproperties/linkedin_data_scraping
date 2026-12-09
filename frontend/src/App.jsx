@@ -66,6 +66,8 @@ export default function App() {
   const [assigning, setAssigning] = useState(false);
   const [leadTab, setLeadTab] = useState("admin");
   const [leadAssignedToFilter, setLeadAssignedToFilter] = useState("all");
+  const [savedByFilter, setSavedByFilter] = useState("all");
+  const [savedByStats, setSavedByStats] = useState([]);
   const [leadAssignedByFilter, setLeadAssignedByFilter] = useState("all");
   const [leadDateFilter, setLeadDateFilter] = useState("");
   const [leadTodayOnly, setLeadTodayOnly] = useState(false);
@@ -266,6 +268,29 @@ export default function App() {
     if (authUser && activePage === "assigned-tasks") loadAssignedTasks();
   }, [authUser, activePage]);
 
+  useEffect(() => {
+    if (authUser?.role !== "Admin" || activePage !== "leads") return;
+    let cancelled = false;
+    fetch(`${API}/profiles/saved-by-stats`, { credentials: "include" })
+      .then(response => response.ok ? response.json() : { stats: [] })
+      .then(data => { if (!cancelled) setSavedByStats(Array.isArray(data.stats) ? data.stats : []); })
+      .catch(() => { if (!cancelled) setSavedByStats([]); });
+    return () => { cancelled = true; };
+  }, [authUser, activePage, profiles]);
+
+  // Admin + every Sub Admin (even with 0 saved), plus anyone else who saved profiles.
+  const savedByOptions = useMemo(() => {
+    if (authUser?.role !== "Admin") return [];
+    const rows = new Map(savedByStats.map(row => [String(row.userId), row]));
+    for (const user of assignableUsers) {
+      if (user.role === "Sub Admin" && !rows.has(String(user.id))) {
+        rows.set(String(user.id), { userId: String(user.id), name: user.name, role: "Sub Admin", total: 0, inLeadList: 0, assigned: 0, today: 0, automation: 0, imported: 0, extension: 0 });
+      }
+    }
+    return [...rows.values()].sort((a, b) => b.total - a.total || String(a.name).localeCompare(String(b.name)));
+  }, [authUser, savedByStats, assignableUsers]);
+  const selectedSavedBy = savedByOptions.find(row => row.userId === savedByFilter) || null;
+
   const tabProfiles = useMemo(() => profiles.filter((profile) => {
     const assignment = profile.assignment;
     if (authUser?.role === "Admin") return !assignment;
@@ -320,9 +345,11 @@ export default function App() {
         && (!filters.industry || String(profile.industry || "").toLowerCase().includes(filters.industry.toLowerCase()))
         && (filters.revealed === "all" || (filters.revealed === "yes" ? hasContact : !hasContact))
         && (filters.status === "all" || (filters.status === "active" ? active : !active))
-        && matchesExperienceFilter(profile, filters.experience);
+        && matchesExperienceFilter(profile, filters.experience)
+        && (authUser?.role !== "Admin" || savedByFilter === "all"
+          || (savedByFilter === "unknown" ? !profile.createdById : String(profile.createdById || "") === savedByFilter));
     });
-  }, [tabProfiles, search, filters, authUser, leadAssignedToFilter, leadAssignedByFilter, leadDateFilter, leadTodayOnly]);
+  }, [tabProfiles, search, filters, authUser, leadAssignedToFilter, leadAssignedByFilter, leadDateFilter, leadTodayOnly, savedByFilter]);
 
   const totalPages = Math.ceil(filtered.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
@@ -962,7 +989,7 @@ async function confirmDelete() {
 
       <div className="leadWorkspace">
         <aside className="filterPanel">
-          <div className="filterPanelHeading"><div><SlidersHorizontal size={16}/><strong>Filters</strong></div><button type="button" onClick={() => { setFilters({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all", experience: "all" }); setSearch(""); setLeadAssignedToFilter("all"); setLeadAssignedByFilter("all"); setLeadDateFilter(""); setLeadTodayOnly(false); setCurrentPage(1); }}>Clear all</button></div>
+          <div className="filterPanelHeading"><div><SlidersHorizontal size={16}/><strong>Filters</strong></div><button type="button" onClick={() => { setFilters({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all", experience: "all" }); setSearch(""); setLeadAssignedToFilter("all"); setSavedByFilter("all"); setLeadAssignedByFilter("all"); setLeadDateFilter(""); setLeadTodayOnly(false); setCurrentPage(1); }}>Clear all</button></div>
           <div className="filterFields">
             <label><span>Contact name</span><input value={filters.name} onChange={e => setFilters(v => ({ ...v, name: e.target.value }))} placeholder="Contact name"/></label>
             <label><span>Contact location</span><input value={filters.location} onChange={e => setFilters(v => ({ ...v, location: e.target.value }))} placeholder="Contact location"/></label>
@@ -972,6 +999,24 @@ async function confirmDelete() {
           </div>
           <div className="filterFields filterSelects">
             {authUser.role === "Admin" && <label><span>Assigned To</span><select value={leadAssignedToFilter} onChange={e => { setLeadAssignedToFilter(e.target.value); setCurrentPage(1); }}><option value="all">All</option><optgroup label="Admin"><option value="admin">Admin</option></optgroup><optgroup label="Sub Admins">{assignableUsers.filter(user => user.role === "Sub Admin").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</optgroup><optgroup label="Employees">{assignableUsers.filter(user => user.role === "Employee").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</optgroup></select></label>}
+            {authUser.role === "Admin" && (
+              <div className="savedByFilter">
+                <label><span>Saved by</span><select value={savedByFilter} onChange={e => { setSavedByFilter(e.target.value); setCurrentPage(1); }}><option value="all">All team members</option>{savedByOptions.map(row => <option key={row.userId} value={row.userId}>{row.name}{row.role ? ` (${row.role})` : ""} · {row.total} saved</option>)}</select></label>
+                {selectedSavedBy && (
+                  <div className="savedByStats">
+                    <div className="savedByTotal"><strong>{selectedSavedBy.total}</strong><span>profiles saved</span></div>
+                    <div className="savedByGrid">
+                      <span>Today<strong>{selectedSavedBy.today}</strong></span>
+                      <span>In Lead List<strong>{selectedSavedBy.inLeadList}</strong></span>
+                      <span>Assigned<strong>{selectedSavedBy.assigned}</strong></span>
+                      <span>Extension<strong>{selectedSavedBy.extension}</strong></span>
+                      <span>Automation<strong>{selectedSavedBy.automation}</strong></span>
+                      <span>Import<strong>{selectedSavedBy.imported}</strong></span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {authUser.role === "Sub Admin" && leadTab === "own" && <label><span>Assigned To</span><select value={leadAssignedToFilter} onChange={e => { setLeadAssignedToFilter(e.target.value); setCurrentPage(1); }}><option value="all">All Employees</option>{assignableUsers.filter(user => user.role === "Employee").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>}
             {authUser.role === "Employee" && leadTab === "own" && <label><span>Assigned By</span><select value={leadAssignedByFilter} onChange={e => { setLeadAssignedByFilter(e.target.value); setCurrentPage(1); }}><option value="all">All Sub Admins</option>{assignableUsers.filter(user => user.role === "Sub Admin").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>}
             <label><span>Date</span><input type="date" value={leadDateFilter} onChange={e => { setLeadDateFilter(e.target.value); setCurrentPage(1); }}/></label>
