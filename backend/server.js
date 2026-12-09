@@ -838,6 +838,50 @@ app.get("/api/profiles", auth.requireAuth, async (req, res, next) => {
 });
 
 /**
+ * GET /api/profiles/saved-by-stats
+ * Admin only. How many profiles each person saved (all profiles, assigned or not),
+ * split by how they were saved and how many are still in the Admin Lead List.
+ */
+app.get("/api/profiles/saved-by-stats", auth.requireAuth, async (req, res, next) => {
+  try {
+    if (req.authUser.role !== "Admin") {
+      return res.status(403).json({ message: "Only Admin can view saved-by statistics." });
+    }
+    const profiles = await readProfiles();
+    const now = new Date();
+    const isToday = (value) => {
+      const d = value ? new Date(value) : null;
+      return Boolean(d && !Number.isNaN(d.getTime()) && d.toDateString() === now.toDateString());
+    };
+
+    const byUser = new Map();
+    for (const profile of profiles) {
+      const key = profile.createdById ? String(profile.createdById) : "unknown";
+      if (!byUser.has(key)) {
+        byUser.set(key, {
+          userId: key,
+          name: profile.createdById ? (profile.createdByName || "Unknown user") : "Older profiles (no owner)",
+          role: profile.createdById ? (profile.createdByRole || "") : "",
+          total: 0, inLeadList: 0, assigned: 0, today: 0, automation: 0, imported: 0, extension: 0
+        });
+      }
+      const row = byUser.get(key);
+      row.total += 1;
+      if (profile.assignment) row.assigned += 1; else row.inLeadList += 1;
+      if (isToday(profile.createdAt)) row.today += 1;
+      if (profile.fetchedVia === "automation") row.automation += 1;
+      else if (profile.fetchedVia === "import") row.imported += 1;
+      else row.extension += 1;
+      if (profile.createdByName) row.name = profile.createdByName;
+    }
+
+    res.json({ stats: [...byUser.values()].sort((a, b) => b.total - a.total), totalProfiles: profiles.length });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
  * GET /api/profiles/:id
  */
 app.get("/api/profiles/:id", auth.requireAuth, async (req, res, next) => {
