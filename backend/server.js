@@ -360,7 +360,7 @@ function mergeExistingProfile(existing, incoming) {
  * Profile payloads remain JSONB so the existing API shape is unchanged.
  */
 const PROFILE_PAGE_SIZE = 1000; // Supabase returns at most 1000 rows per request
-const PROFILE_WRITE_CHUNK = 500;
+const PROFILE_WRITE_CHUNK = 100; // small batches stay well under Supabase's 8 s statement timeout
 
 /** Read ALL profiles, page by page. (A single select stops at 1000 rows.) */
 async function readProfiles() {
@@ -380,7 +380,8 @@ async function readProfiles() {
 }
 
 /**
- * Save profiles (insert or update). Never deletes anything implicitly.
+ * Save the given profiles (insert or update) - pass only new or changed ones.
+ * Never deletes anything implicitly.
  * Rows are removed only when their IDs are passed in `removedIds`.
  */
 async function writeProfiles(profiles, { removedIds = [] } = {}) {
@@ -450,7 +451,7 @@ app.post("/api/profiles/signalhire", auth.requireAuth, async (req, res) => {
       const dupIdx = duplicateIndex(profiles, normalized);
       if (dupIdx !== -1) {
         profiles[dupIdx] = mergeExistingProfile(profiles[dupIdx], normalized);
-        await writeProfiles(profiles);
+        await writeProfiles([profiles[dupIdx]]);
       }
     } catch (saveErr) {
       console.warn("[SignalHire Auto-Update] Warning:", saveErr.message);
@@ -553,6 +554,7 @@ app.post("/api/automation/fetch", auth.requireAuth, async (req, res, next) => {
     const freshId = () => { while (usedIds.has(nextId)) nextId += 1; usedIds.add(nextId); return nextId; };
 
     let created = 0;
+    const createdProfiles = [];
     let skippedDuplicate = 0;
     let notFound = 0;
 
@@ -573,6 +575,7 @@ app.post("/api/automation/fetch", auth.requireAuth, async (req, res, next) => {
       profile.createdByName = req.authUser.name;
       profile.createdByRole = req.authUser.role;
       profiles.unshift(profile);
+      createdProfiles.push(profile);
       created += 1;
     }
 
@@ -581,7 +584,7 @@ app.post("/api/automation/fetch", auth.requireAuth, async (req, res, next) => {
     const notFetched = stoppedReason ? missing : 0;
     if (!stoppedReason) notFound += missing;
 
-    if (created) await writeProfiles(profiles);
+    if (created) await writeProfiles(createdProfiles);
 
     return res.json({
       success: true,
@@ -947,7 +950,7 @@ app.post("/api/profiles", auth.requireAuth, async (req, res, next) => {
       merged.createdByName = req.authUser.name;
       merged.createdByRole = req.authUser.role;
       profiles[dupIdx] = merged;
-      await writeProfiles(profiles);
+      await writeProfiles([merged]);
 
       return res.status(200).json({
         success: true,
@@ -958,7 +961,7 @@ app.post("/api/profiles", auth.requireAuth, async (req, res, next) => {
     }
 
     profiles.unshift(profile);
-    await writeProfiles(profiles);
+    await writeProfiles([profile]);
 
     return res.status(201).json({
       success: true,
@@ -1002,7 +1005,7 @@ app.put("/api/profiles/:id", auth.requireAuth, async (req, res, next) => {
     }
 
     profiles[index] = updated;
-    await writeProfiles(profiles);
+    await writeProfiles([updated]);
 
     res.json({
       success: true,
@@ -1132,6 +1135,7 @@ app.post("/api/profiles/import", auth.requireAuth, async (req, res, next) => {
     const now = new Date().toISOString();
 
     let importedCount = 0;
+    const importedProfiles = [];
     let duplicateCount = 0;
     let invalidCount = 0;
     const duplicates = [];
@@ -1156,10 +1160,11 @@ app.post("/api/profiles/import", auth.requireAuth, async (req, res, next) => {
       normalized.createdByName = req.authUser.name;
       normalized.createdByRole = role;
       existingProfiles.unshift(normalized);
+      importedProfiles.push(normalized);
       importedCount++;
     }
 
-    if (importedCount) await writeProfiles(existingProfiles);
+    if (importedCount) await writeProfiles(importedProfiles);
 
     res.json({
       success: true,
