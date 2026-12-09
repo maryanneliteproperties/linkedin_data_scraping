@@ -1062,3 +1062,7 @@ body{background:#f5f6f8}
   text-transform: uppercase; letter-spacing: 0.02em;
 }
 .savedByGrid strong { font-size: 15px; color: #0f172a; text-transform: none; letter-spacing: 0; }
+/* Saved by: directly under the Filters heading, readable text */
+.savedByTop { border-top: 0; padding-top: 0; margin-top: 0; padding-bottom: 13px; border-bottom: 1px solid #eef1f5; }
+.filterFields.savedByFilter select { color: #1f2937; font-weight: 600; }
+.filterFields.savedByFilter select option { color: #1f2937; font-weight: 500; }

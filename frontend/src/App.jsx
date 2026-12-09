@@ -990,17 +990,8 @@ async function confirmDelete() {
       <div className="leadWorkspace">
         <aside className="filterPanel">
           <div className="filterPanelHeading"><div><SlidersHorizontal size={16}/><strong>Filters</strong></div><button type="button" onClick={() => { setFilters({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all", experience: "all" }); setSearch(""); setLeadAssignedToFilter("all"); setSavedByFilter("all"); setLeadAssignedByFilter("all"); setLeadDateFilter(""); setLeadTodayOnly(false); setCurrentPage(1); }}>Clear all</button></div>
-          <div className="filterFields">
-            <label><span>Contact name</span><input value={filters.name} onChange={e => setFilters(v => ({ ...v, name: e.target.value }))} placeholder="Contact name"/></label>
-            <label><span>Contact location</span><input value={filters.location} onChange={e => setFilters(v => ({ ...v, location: e.target.value }))} placeholder="Contact location"/></label>
-            <label><span>Company</span><input value={filters.company} onChange={e => setFilters(v => ({ ...v, company: e.target.value }))} placeholder="Company"/></label>
-            <label><span>Title</span><input value={filters.title} onChange={e => setFilters(v => ({ ...v, title: e.target.value }))} placeholder="Title"/></label>
-            <label><span>Industry</span><input value={filters.industry} onChange={e => setFilters(v => ({ ...v, industry: e.target.value }))} placeholder="Industry"/></label>
-          </div>
-          <div className="filterFields filterSelects">
-            {authUser.role === "Admin" && <label><span>Assigned To</span><select value={leadAssignedToFilter} onChange={e => { setLeadAssignedToFilter(e.target.value); setCurrentPage(1); }}><option value="all">All</option><optgroup label="Admin"><option value="admin">Admin</option></optgroup><optgroup label="Sub Admins">{assignableUsers.filter(user => user.role === "Sub Admin").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</optgroup><optgroup label="Employees">{assignableUsers.filter(user => user.role === "Employee").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</optgroup></select></label>}
-            {authUser.role === "Admin" && (
-              <div className="savedByFilter">
+          {authUser.role === "Admin" && (
+              <div className="filterFields filterSelects savedByFilter savedByTop">
                 <label><span>Saved by</span><select value={savedByFilter} onChange={e => { setSavedByFilter(e.target.value); setCurrentPage(1); }}><option value="all">All team members</option>{savedByOptions.map(row => <option key={row.userId} value={row.userId}>{row.name}{row.role ? ` (${row.role})` : ""} · {row.total} saved</option>)}</select></label>
                 {selectedSavedBy && (
                   <div className="savedByStats">
@@ -1017,6 +1008,15 @@ async function confirmDelete() {
                 )}
               </div>
             )}
+          <div className="filterFields">
+            <label><span>Contact name</span><input value={filters.name} onChange={e => setFilters(v => ({ ...v, name: e.target.value }))} placeholder="Contact name"/></label>
+            <label><span>Contact location</span><input value={filters.location} onChange={e => setFilters(v => ({ ...v, location: e.target.value }))} placeholder="Contact location"/></label>
+            <label><span>Company</span><input value={filters.company} onChange={e => setFilters(v => ({ ...v, company: e.target.value }))} placeholder="Company"/></label>
+            <label><span>Title</span><input value={filters.title} onChange={e => setFilters(v => ({ ...v, title: e.target.value }))} placeholder="Title"/></label>
+            <label><span>Industry</span><input value={filters.industry} onChange={e => setFilters(v => ({ ...v, industry: e.target.value }))} placeholder="Industry"/></label>
+          </div>
+          <div className="filterFields filterSelects">
+            {authUser.role === "Admin" && <label><span>Assigned To</span><select value={leadAssignedToFilter} onChange={e => { setLeadAssignedToFilter(e.target.value); setCurrentPage(1); }}><option value="all">All</option><optgroup label="Admin"><option value="admin">Admin</option></optgroup><optgroup label="Sub Admins">{assignableUsers.filter(user => user.role === "Sub Admin").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</optgroup><optgroup label="Employees">{assignableUsers.filter(user => user.role === "Employee").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</optgroup></select></label>}
             {authUser.role === "Sub Admin" && leadTab === "own" && <label><span>Assigned To</span><select value={leadAssignedToFilter} onChange={e => { setLeadAssignedToFilter(e.target.value); setCurrentPage(1); }}><option value="all">All Employees</option>{assignableUsers.filter(user => user.role === "Employee").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>}
             {authUser.role === "Employee" && leadTab === "own" && <label><span>Assigned By</span><select value={leadAssignedByFilter} onChange={e => { setLeadAssignedByFilter(e.target.value); setCurrentPage(1); }}><option value="all">All Sub Admins</option>{assignableUsers.filter(user => user.role === "Sub Admin").map(user => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>}
             <label><span>Date</span><input type="date" value={leadDateFilter} onChange={e => { setLeadDateFilter(e.target.value); setCurrentPage(1); }}/></label>
