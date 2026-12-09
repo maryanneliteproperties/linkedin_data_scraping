@@ -823,6 +823,25 @@ app.post("/api/assigned-tasks/sync-telecaller", auth.requireAuth, async (req, re
  * GET /api/profiles
  * Retrieve profiles with search and sorting
  */
+/**
+ * Lighter profile for the Lead List response. Drops fields the list never shows
+ * (raw SignalHire payload, full work history, education, automation search details);
+ * the full profile is loaded with GET /api/profiles/:id when "View" is opened.
+ * Nothing is removed from the database.
+ */
+const LIST_OMIT_FIELDS = ["rawCandidate", "experiences", "educations", "automationQuery"];
+function toListProfile(profile) {
+  const light = { ...profile };
+  for (const key of LIST_OMIT_FIELDS) delete light[key];
+  // Work experience filter only needs each job's start date.
+  light.experienceStarts = (Array.isArray(profile.experiences) ? profile.experiences : [])
+    .map((item) => String(item?.started || ""))
+    .filter(Boolean);
+  light.experienceCount = Array.isArray(profile.experiences) ? profile.experiences.length : 0;
+  light.detailsTrimmed = true;
+  return light;
+}
+
 app.get("/api/profiles", auth.requireAuth, async (req, res, next) => {
   try {
     const profiles = await readProfiles();
@@ -852,7 +871,7 @@ app.get("/api/profiles", auth.requireAuth, async (req, res, next) => {
       });
     }
 
-    res.json(results);
+    res.json(req.query.full === "1" ? results : results.map(toListProfile));
   } catch (error) {
     next(error);
   }
@@ -907,12 +926,15 @@ app.get("/api/profiles/saved-by-stats", auth.requireAuth, async (req, res, next)
  */
 app.get("/api/profiles/:id", auth.requireAuth, async (req, res, next) => {
   try {
-    const profiles = await readProfiles();
-    const profile = profiles.find((item) => String(item.id) === req.params.id);
-    if (!profile) {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id)) return res.status(404).json({ message: "Profile not found." });
+    // Read just this one row instead of the whole table.
+    const { data, error } = await supabase.from("profiles").select("data").eq("id", id).maybeSingle();
+    if (error) throw error;
+    if (!data?.data) {
       return res.status(404).json({ message: "Profile not found." });
     }
-    res.json(profile);
+    res.json(data.data);
   } catch (error) {
     next(error);
   }
