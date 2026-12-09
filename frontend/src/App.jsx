@@ -19,9 +19,12 @@ function getExperienceYears(profile) {
   const direct = Number(profile?.experienceYears);
   if (profile?.experienceYears !== "" && profile?.experienceYears !== null && Number.isFinite(direct) && direct >= 0) return direct;
   const nowYear = new Date().getFullYear() + new Date().getMonth() / 12;
-  const starts = (Array.isArray(profile?.experiences) ? profile.experiences : [])
-    .map((item) => {
-      const text = String(item?.started || "");
+  const startTexts = Array.isArray(profile?.experiences)
+    ? profile.experiences.map((item) => item?.started)
+    : (Array.isArray(profile?.experienceStarts) ? profile.experienceStarts : []);
+  const starts = startTexts
+    .map((started) => {
+      const text = String(started || "");
       const year = text.match(/(19|20)\d{2}/);
       if (!year) return null;
       const month = text.match(/(?:19|20)\d{2}-(\d{1,2})/);
@@ -94,6 +97,7 @@ export default function App() {
   const [filters, setFilters] = useState({ name: "", location: "", company: "", title: "", industry: "", revealed: "all", status: "all", experience: "all" });
   const [selectedProfiles, setSelectedProfiles] = useState([]);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [viewLoading, setViewLoading] = useState(false);
   const importInputRef = useRef(null);
   const [importState, setImportState] = useState(null); // { fileName, format, profiles, skippedRows, busy, result, error }
   const [bulkDeleting, setBulkDeleting] = useState(false);
@@ -642,6 +646,23 @@ function canManageProfile(profile) {
   return false;
 }
 
+// The Lead List carries a lighter copy of each profile; View loads the full details.
+async function openProfileView(profile) {
+  setViewingProfile(profile);
+  if (!profile?.detailsTrimmed) return;
+  setViewLoading(true);
+  try {
+    const response = await fetch(`${API}/profiles/${encodeURIComponent(profile.id)}`, { credentials: "include" });
+    if (!response.ok) return;
+    const full = await response.json();
+    setViewingProfile(current => (current && String(current.id) === String(full.id) ? full : current));
+  } catch {
+    // keep showing the list copy
+  } finally {
+    setViewLoading(false);
+  }
+}
+
 function startEdit(profile) {
   if (!canManageProfile(profile)) {
     setError("You do not have permission to edit this assigned task.");
@@ -1139,7 +1160,7 @@ async function confirmDelete() {
         {/* Work Experience */}
         <div>
           <h3 style={{ fontSize: "13px", margin: "0 0 10px", color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-            💼 Work Experience ({viewingProfile.experiences?.length || 0})
+            💼 Work Experience ({viewingProfile.experiences?.length ?? viewingProfile.experienceCount ?? 0})
           </h3>
           {viewingProfile.experiences && viewingProfile.experiences.length > 0 ? (
             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -1159,7 +1180,7 @@ async function confirmDelete() {
               ))}
             </div>
           ) : (
-            <div style={{ color: "#64748b", fontSize: "13px", fontStyle: "italic" }}>Not Available</div>
+            <div style={{ color: "#64748b", fontSize: "13px", fontStyle: "italic" }}>{viewLoading ? "Loading..." : "Not Available"}</div>
           )}
         </div>
 
@@ -1185,7 +1206,7 @@ async function confirmDelete() {
               ))}
             </div>
           ) : (
-            <div style={{ color: "#64748b", fontSize: "13px", fontStyle: "italic" }}>Not Available</div>
+            <div style={{ color: "#64748b", fontSize: "13px", fontStyle: "italic" }}>{viewLoading ? "Loading..." : "Not Available"}</div>
           )}
         </div>
 
@@ -1214,7 +1235,7 @@ async function confirmDelete() {
               ))}
             </div>
           ) : (
-            <div style={{ color: "#64748b", fontSize: "13px", fontStyle: "italic" }}>Not Available</div>
+            <div style={{ color: "#64748b", fontSize: "13px", fontStyle: "italic" }}>{viewLoading ? "Loading..." : "Not Available"}</div>
           )}
         </div>
 
@@ -1439,11 +1460,11 @@ async function confirmDelete() {
           <td className="checkCell">{canSelectProfile(profile) && <input type="checkbox" aria-label={`Select ${profile.name || "profile"}`} checked={selectedProfiles.includes(String(profile.id))} onChange={e => setSelectedProfiles(current => e.target.checked ? [...current, String(profile.id)] : current.filter(id => id !== String(profile.id)))}/>}</td>
           <td><div className="profileCell">
             {profile.photoUrl && profile.photoUrl !== "Not Available" ? <img className="profileAvatar" src={profile.photoUrl} alt="" referrerPolicy="no-referrer"/> : <span className="profileAvatarPlaceholder">{(profile.name || "?").charAt(0).toUpperCase()}</span>}
-            <div className="profileText"><button type="button" className="profileName" onClick={() => setViewingProfile(profile)}>{profile.name || "Not Available"}</button><span>{profile.designation || profile.headline || "Not Available"}</span>{authUser.role === "Employee" && leadTab === "own" && profile.assignment?.assignedByRole === "Sub Admin" && profile.assignment?.assignedByName ? <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "5px" }}>{profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}{profile.fetchedVia === "automation" && <span className="automationBadge"><Bot size={11}/>By Automation</span>}<span style={{ display: "inline-flex", alignItems: "center", maxWidth: "180px", padding: "3px 8px", borderRadius: "999px", background: "#e0f2fe", border: "1px solid #7dd3fc", color: "#075985", fontSize: "11px", fontWeight: 700, lineHeight: 1.3, whiteSpace: "normal" }}>Assigned by: {profile.assignment.assignedByName}</span></div> : (profile.profileUrl && profile.profileUrl !== "Not Available") || profile.fetchedVia === "automation" ? <div className="profileSocialStack">{profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}{profile.fetchedVia === "automation" && <span className="automationBadge"><Bot size={11}/>By Automation</span>}</div> : null}{authUser.role === "Admin" && profile.createdByRole === "Sub Admin" && profile.createdByName && <span className="profileCreatorBadge">{profile.createdByName}</span>}</div>
+            <div className="profileText"><button type="button" className="profileName" onClick={() => openProfileView(profile)}>{profile.name || "Not Available"}</button><span>{profile.designation || profile.headline || "Not Available"}</span>{authUser.role === "Employee" && leadTab === "own" && profile.assignment?.assignedByRole === "Sub Admin" && profile.assignment?.assignedByName ? <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "5px" }}>{profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}{profile.fetchedVia === "automation" && <span className="automationBadge"><Bot size={11}/>By Automation</span>}<span style={{ display: "inline-flex", alignItems: "center", maxWidth: "180px", padding: "3px 8px", borderRadius: "999px", background: "#e0f2fe", border: "1px solid #7dd3fc", color: "#075985", fontSize: "11px", fontWeight: 700, lineHeight: 1.3, whiteSpace: "normal" }}>Assigned by: {profile.assignment.assignedByName}</span></div> : (profile.profileUrl && profile.profileUrl !== "Not Available") || profile.fetchedVia === "automation" ? <div className="profileSocialStack">{profile.profileUrl && profile.profileUrl !== "Not Available" && <a href={profile.profileUrl} target="_blank" rel="noopener noreferrer" className="profileSocial"><Linkedin size={13}/></a>}{profile.fetchedVia === "automation" && <span className="automationBadge"><Bot size={11}/>By Automation</span>}</div> : null}{authUser.role === "Admin" && profile.createdByRole === "Sub Admin" && profile.createdByName && <span className="profileCreatorBadge">{profile.createdByName}</span>}</div>
           </div></td>
           <td><div className="companyCell"><span className="companyMark">{(profile.company || "C").charAt(0).toUpperCase()}</span><div><strong>{profile.company || "Not Available"}</strong><span><MapPin size={12}/>{[profile.city, profile.country].filter(c => c && c !== "Not Available").join(", ") || profile.location || "Not Available"}</span></div></div></td>
           <td><div className="contactCell"><span><Mail size={14}/><span>{profile.email || "Not Available"}</span></span>{profile.personalEmail && profile.personalEmail !== profile.email && <span className="secondaryContact"><Mail size={14}/><span>{profile.personalEmail}</span></span>}<span><Phone size={14}/><span>{profile.phone || "Not Available"}</span></span></div></td>
-          <td><div className="actionButtons"><button className="viewBtn" type="button" onClick={() => setViewingProfile(profile)} title="View full details">View</button>{canManageProfile(profile) && <><button className="editBtn" type="button" onClick={() => startEdit(profile)} title="Edit profile">Edit</button><button className="deleteBtn" type="button" onClick={() => deleteProfile(profile)} title="Delete profile"><MoreHorizontal size={15}/></button></>}<div className="rowExportWrap"><button className="exportBtn" type="button" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); const menuHeight = 85; const menuWidth = 168; const top = rect.bottom + menuHeight + 7 <= window.innerHeight ? rect.bottom + 7 : Math.max(8, rect.top - menuHeight - 7); const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth)); setExportMenuPosition({ left, top }); setExportMenuFor(current => current === String(profile.id) ? null : String(profile.id)); }} aria-expanded={exportMenuFor === String(profile.id)} title="Export profiles"><DownloadCloud size={13}/>Export<ChevronDown size={12}/></button>{exportMenuFor === String(profile.id) && <div className="exportDropdown" style={exportMenuPosition}><button type="button" onClick={() => exportProfiles("excel")} disabled={Boolean(exportingFormat)}><FileSpreadsheet size={15}/>Excel (.xlsx)</button><button type="button" onClick={() => exportProfiles("pdf")} disabled={Boolean(exportingFormat)}><FileText size={15}/>PDF (.pdf)</button></div>}</div></div></td>
+          <td><div className="actionButtons"><button className="viewBtn" type="button" onClick={() => openProfileView(profile)} title="View full details">View</button>{canManageProfile(profile) && <><button className="editBtn" type="button" onClick={() => startEdit(profile)} title="Edit profile">Edit</button><button className="deleteBtn" type="button" onClick={() => deleteProfile(profile)} title="Delete profile"><MoreHorizontal size={15}/></button></>}<div className="rowExportWrap"><button className="exportBtn" type="button" onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); const menuHeight = 85; const menuWidth = 168; const top = rect.bottom + menuHeight + 7 <= window.innerHeight ? rect.bottom + 7 : Math.max(8, rect.top - menuHeight - 7); const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth)); setExportMenuPosition({ left, top }); setExportMenuFor(current => current === String(profile.id) ? null : String(profile.id)); }} aria-expanded={exportMenuFor === String(profile.id)} title="Export profiles"><DownloadCloud size={13}/>Export<ChevronDown size={12}/></button>{exportMenuFor === String(profile.id) && <div className="exportDropdown" style={exportMenuPosition}><button type="button" onClick={() => exportProfiles("excel")} disabled={Boolean(exportingFormat)}><FileSpreadsheet size={15}/>Excel (.xlsx)</button><button type="button" onClick={() => exportProfiles("pdf")} disabled={Boolean(exportingFormat)}><FileText size={15}/>PDF (.pdf)</button></div>}</div></div></td>
         </tr>
       ))
     )}</tbody>
