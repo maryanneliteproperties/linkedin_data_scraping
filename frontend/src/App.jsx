@@ -486,7 +486,7 @@ export default function App() {
   async function confirmImport() {
     if (!importState?.profiles?.length) return;
     setImportState(v => ({ ...v, busy: true, error: "" }));
-    const totals = { imported: 0, duplicates: 0, invalid: 0 };
+    const totals = { imported: 0, duplicates: 0, invalid: 0, noContact: 0 };
     try {
       const batchSize = 200;
       for (let i = 0; i < importState.profiles.length; i += batchSize) {
@@ -497,6 +497,7 @@ export default function App() {
         totals.imported += result.imported || 0;
         totals.duplicates += result.duplicates || 0;
         totals.invalid += result.invalid || 0;
+        totals.noContact += result.noContact || 0;
       }
       setImportState(v => ({ ...v, busy: false, result: totals }));
       await loadProfiles(false);
@@ -1375,10 +1376,10 @@ async function confirmDelete() {
       <h2>Import Profiles</h2>
       <p className="importFileName">{importState.fileName}</p>
       {!importState.result && importState.profiles?.length > 0 && (
-        <p><strong>{importState.profiles.length}</strong> profile{importState.profiles.length === 1 ? "" : "s"} found{importState.format === "signalhire" ? " (SignalHire export)" : ""}. Name, title, company, location, emails, phones and work experience will be imported. Profiles already in the Lead List are skipped.{importState.skippedRows ? ` ${importState.skippedRows} row(s) without a name will be ignored.` : ""}</p>
+        <p><strong>{importState.profiles.length}</strong> profile{importState.profiles.length === 1 ? "" : "s"} found{importState.format === "signalhire" ? " (SignalHire export)" : ""}. Name, title, company, location, emails, phones and work experience will be imported. Profiles already in the Lead List, and rows with no email and no phone, are skipped.{importState.skippedRows ? ` ${importState.skippedRows} row(s) without a name will be ignored.` : ""}</p>
       )}
       {importState.result && (
-        <div className="successBox"><CheckCircle2 size={15}/><span>{importState.result.imported} imported · {importState.result.duplicates} duplicate{importState.result.duplicates === 1 ? "" : "s"} skipped{importState.result.invalid ? ` · ${importState.result.invalid} invalid` : ""}</span></div>
+        <div className="successBox"><CheckCircle2 size={15}/><span>{importState.result.imported} imported · {importState.result.duplicates} duplicate{importState.result.duplicates === 1 ? "" : "s"} skipped{importState.result.noContact ? ` · ${importState.result.noContact} without email/phone skipped` : ""}{importState.result.invalid ? ` · ${importState.result.invalid} invalid` : ""}</span></div>
       )}
       {importState.error && <div className="errorBox"><AlertCircle size={15}/>{importState.error}</div>}
       <div className="deleteModalActions">
