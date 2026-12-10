@@ -767,12 +767,19 @@ async function confirmDelete() {
 }
 
 
+  // Bulk export scope: selected profiles (visible under the current tab/filters), else all filtered.
+  // Sub Admin can export only the leads they saved themselves.
+  const exportScopeProfiles = useMemo(() => {
+    const selected = new Set(selectedProfiles.map(String));
+    const base = selected.size ? filtered.filter(item => selected.has(String(item.id))) : filtered;
+    if (authUser?.role === "Sub Admin") return base.filter(item => String(item.createdById || "") === String(authUser.id));
+    return base;
+  }, [filtered, selectedProfiles, authUser]);
+  const canBulkExport = authUser?.role === "Admin" || (authUser?.role === "Sub Admin" && leadTab === "own");
+
   function getExportProfiles(profile = null) {
     if (profile) return [profile];
-    if (selectedProfiles.length) {
-      return filtered.filter(item => selectedProfiles.includes(String(item.id)));
-    }
-    return filtered;
+    return exportScopeProfiles;
   }
 
   function exportRows(sourceProfiles) {
@@ -1078,7 +1085,7 @@ async function confirmDelete() {
 
       <section className="tablePanel">
         {(authUser.role === "Sub Admin" || authUser.role === "Employee") && <div className="leadTabs"><button type="button" className={leadTab === "admin" ? "active" : ""} onClick={() => { setLeadTab("admin"); setSelectedProfiles([]); setCurrentPage(1); }}>Assigned by Admin</button><button type="button" className={leadTab === "own" ? "active" : ""} onClick={() => { setLeadTab("own"); setSelectedProfiles([]); setCurrentPage(1); }}>{authUser.role === "Sub Admin" ? "Assigned by Own" : "Assigned by Sub Admin"}</button></div>}
-        <div className="tableToolbar"><div><h2>Lead List</h2><p>{filtered.length} profiles</p></div><div className="toolbarActions">{(authUser.role === "Admin" || authUser.role === "Sub Admin") && <div className="assignmentControls"><span>{selectedProfiles.length} selected</span><select value={assignedToId} onChange={(event) => setAssignedToId(event.target.value)}><option value="">Assigned To</option>{assignableUsers.map((user) => <option key={user.id} value={user.id}>{user.name} ({user.role})</option>)}</select><button className="primaryBtn" type="button" onClick={assignSelectedProfiles} disabled={assigning || !selectedProfiles.length || !assignedToId}>{assigning ? "Submitting..." : "Submit"}</button>{canBulkDelete && <button className="bulkDeleteBtn" type="button" onClick={() => setBulkDeleteOpen(true)} disabled={bulkDeleting || !bulkDeleteIds.length} title="Delete selected profiles"><Trash2 size={15}/>Delete{bulkDeleteIds.length ? ` (${bulkDeleteIds.length})` : ""}</button>}</div>}<div className="searchBox"><Search size={17}/><input value={search} onChange={(event) =>{ setSearch(event.target.value);setCurrentPage(1);}} placeholder="Search name, designation, company, email, phone..." /></div><button className="iconBtn" onClick={() => loadProfiles()} title="Refresh" type="button"><RefreshCw size={17}/></button></div></div>
+        <div className="tableToolbar"><div><h2>Lead List</h2><p>{filtered.length} profiles</p></div><div className="toolbarActions">{(authUser.role === "Admin" || authUser.role === "Sub Admin") && <div className="assignmentControls"><span>{selectedProfiles.length} selected</span><select value={assignedToId} onChange={(event) => setAssignedToId(event.target.value)}><option value="">Assigned To</option>{assignableUsers.map((user) => <option key={user.id} value={user.id}>{user.name} ({user.role})</option>)}</select><button className="primaryBtn" type="button" onClick={assignSelectedProfiles} disabled={assigning || !selectedProfiles.length || !assignedToId}>{assigning ? "Submitting..." : "Submit"}</button>{canBulkDelete && <button className="bulkDeleteBtn" type="button" onClick={() => setBulkDeleteOpen(true)} disabled={bulkDeleting || !bulkDeleteIds.length} title="Delete selected profiles"><Trash2 size={15}/>Delete{bulkDeleteIds.length ? ` (${bulkDeleteIds.length})` : ""}</button>}{canBulkExport && <div className="rowExportWrap bulkExportWrap"><button className="bulkExportBtn" type="button" disabled={!exportScopeProfiles.length || Boolean(exportingFormat)} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); const menuWidth = 168; const left = Math.max(8, Math.min(window.innerWidth - menuWidth - 8, rect.right - menuWidth)); setExportMenuPosition({ left, top: rect.bottom + 7 }); setExportMenuFor(current => current === "bulk" ? null : "bulk"); }} aria-expanded={exportMenuFor === "bulk"} title={selectedProfiles.length ? "Export selected profiles" : "Export all profiles in this list"}><DownloadCloud size={15}/>{exportingFormat ? "Exporting..." : `Export (${exportScopeProfiles.length})`}<ChevronDown size={13}/></button>{exportMenuFor === "bulk" && <div className="exportDropdown" style={exportMenuPosition}><button type="button" onClick={() => exportProfiles("excel")} disabled={Boolean(exportingFormat)}><FileSpreadsheet size={15}/>Excel (.xlsx)</button><button type="button" onClick={() => exportProfiles("pdf")} disabled={Boolean(exportingFormat)}><FileText size={15}/>PDF (.pdf)</button></div>}</div>}</div>}<div className="searchBox"><Search size={17}/><input value={search} onChange={(event) =>{ setSearch(event.target.value);setCurrentPage(1);}} placeholder="Search name, designation, company, email, phone..." /></div><button className="iconBtn" onClick={() => loadProfiles()} title="Refresh" type="button"><RefreshCw size={17}/></button></div></div>
 
 {viewingProfile && (
   <div className="modalBackdrop" onClick={() => setViewingProfile(null)}>
