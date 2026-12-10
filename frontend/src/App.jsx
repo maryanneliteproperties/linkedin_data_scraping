@@ -1088,7 +1088,7 @@ async function confirmDelete() {
               <p className="automationHint">Each new profile uses 1 SignalHire credit. Profiles already in the Lead List are skipped.</p>
               {automationResult && (automationResult.ok ? (
                 <div className="successBox automationMessage"><CheckCircle2 size={15}/>
-                  <span>{automationResult.message} Matches: {automationResult.totalMatches ?? 0} · Checked: {automationResult.searched ?? 0} · Already saved: {automationResult.alreadySaved ?? 0} · No data: {automationResult.notFound ?? 0}{automationResult.credits !== null && automationResult.credits !== undefined ? ` · Credits left: ${automationResult.credits}` : ""}{automationResult.stoppedReason ? ` · ${automationResult.stoppedReason}` : ""}</span>
+                  <span>{automationResult.message} Matches: {automationResult.totalMatches ?? 0} · Checked: {automationResult.searched ?? 0} · Already saved: {automationResult.alreadySaved ?? 0} · No data: {automationResult.notFound ?? 0}{automationResult.noContact ? ` · No email/phone: ${automationResult.noContact}` : ""}{automationResult.credits !== null && automationResult.credits !== undefined ? ` · Credits left: ${automationResult.credits}` : ""}{automationResult.stoppedReason ? ` · ${automationResult.stoppedReason}` : ""}</span>
                 </div>
               ) : (
                 <div className="errorBox automationMessage"><AlertCircle size={15}/>{automationResult.message}</div>
