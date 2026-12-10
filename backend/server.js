@@ -359,7 +359,7 @@ function mergeExistingProfile(existing, incoming) {
  * Supabase persistence for profile records.
  * Profile payloads remain JSONB so the existing API shape is unchanged.
  */
-const PROFILE_PAGE_SIZE = 1000; // Supabase returns at most 1000 rows per request
+const PROFILE_PAGE_SIZE = 250; // small pages keep each query far below the 8 s statement timeout (max 1000)
 const PROFILE_WRITE_CHUNK = 100; // small batches stay well under Supabase's 8 s statement timeout
 
 /** Read ALL profiles, page by page. (A single select stops at 1000 rows.) */
@@ -377,6 +377,20 @@ async function readProfiles() {
     if (rows.length < PROFILE_PAGE_SIZE) break;
   }
   return all.map((row) => row.data).filter((item) => item && typeof item === "object");
+}
+
+/** Read only the small fields needed for counting (no profile bodies). */
+async function readProfileSummaries() {
+  const all = [];
+  const columns = "id,createdById:data->>createdById,createdByName:data->>createdByName,createdByRole:data->>createdByRole,createdAt:data->>createdAt,fetchedVia:data->>fetchedVia,assignment:data->assignment";
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase.from("profiles").select(columns).order("id", { ascending: false }).range(from, from + 999);
+    if (error) throw error;
+    const rows = data || [];
+    all.push(...rows);
+    if (rows.length < 1000) break;
+  }
+  return all;
 }
 
 /**
@@ -878,6 +892,26 @@ app.get("/api/profiles", auth.requireAuth, async (req, res, next) => {
 });
 
 /**
+ * GET /api/profiles/version
+ * Tiny change check for auto refresh: profile count and last update time.
+ * The browser reloads the Lead List only when this changes.
+ */
+app.get("/api/profiles/version", auth.requireAuth, async (req, res, next) => {
+  try {
+    const [{ count, error: countError }, { data, error: lastError }] = await Promise.all([
+      supabase.from("profiles").select("id", { count: "exact", head: true }),
+      supabase.from("profiles").select("updated_at").order("updated_at", { ascending: false }).limit(1)
+    ]);
+    if (countError) throw countError;
+    if (lastError) throw lastError;
+    res.set("Cache-Control", "no-store");
+    res.json({ version: `${count || 0}:${data?.[0]?.updated_at || ""}` });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
  * GET /api/profiles/saved-by-stats
  * Admin only. How many profiles each person saved (all profiles, assigned or not),
  * split by how they were saved and how many are still in the Admin Lead List.
@@ -887,7 +921,7 @@ app.get("/api/profiles/saved-by-stats", auth.requireAuth, async (req, res, next)
     if (req.authUser.role !== "Admin") {
       return res.status(403).json({ message: "Only Admin can view saved-by statistics." });
     }
-    const profiles = await readProfiles();
+    const profiles = await readProfileSummaries();
     const now = new Date();
     const isToday = (value) => {
       const d = value ? new Date(value) : null;

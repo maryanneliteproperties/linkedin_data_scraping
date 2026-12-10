@@ -190,10 +190,27 @@ export default function App() {
   useEffect(() => {
     if (!authUser) return;
     loadProfiles();
-    const refreshProfiles = () => {
-      if (document.visibilityState === "visible") loadProfiles(false);
+    // Auto refresh: ask the server for a tiny "version" (count + last update) and
+    // reload the full Lead List only when something actually changed.
+    let lastVersion = null;
+    let checking = false;
+    const refreshProfiles = async () => {
+      if (document.visibilityState !== "visible" || checking) return;
+      checking = true;
+      try {
+        const response = await fetch(`${API}/profiles/version`, { credentials: "include", cache: "no-store" });
+        if (!response.ok) return;
+        const { version } = await response.json();
+        if (lastVersion !== null && version !== lastVersion) await loadProfiles(false);
+        lastVersion = version;
+      } catch {
+        // ignore; next check will retry
+      } finally {
+        checking = false;
+      }
     };
-    const refreshTimer = window.setInterval(refreshProfiles, 5000);
+    refreshProfiles();
+    const refreshTimer = window.setInterval(refreshProfiles, 15000);
     window.addEventListener("focus", refreshProfiles);
     document.addEventListener("visibilitychange", refreshProfiles);
     return () => {
