@@ -571,6 +571,7 @@ app.post("/api/automation/fetch", auth.requireAuth, async (req, res, next) => {
     const createdProfiles = [];
     let skippedDuplicate = 0;
     let notFound = 0;
+    let noContact = 0;
 
     for (const item of items) {
       if (item?.status !== "success" || !item.candidate) { notFound += 1; continue; }
@@ -578,6 +579,8 @@ app.post("/api/automation/fetch", auth.requireAuth, async (req, res, next) => {
       const profile = normalizeProfile(normalizeCandidate(candidate), freshId());
       profile.uid = profile.uid || String(item.item || "");
       if (!profile.name || profile.name === "Not Available") { notFound += 1; continue; }
+      // Automation saves only leads we can contact: skip when there is no email and no phone.
+      if (!hasContactDetails(profile)) { noContact += 1; continue; }
 
       // Duplicate rule: never save or modify an existing profile (match by UID, LinkedIn URL or name).
       if (duplicateIndex(profiles, profile) !== -1) { skippedDuplicate += 1; continue; }
@@ -607,10 +610,11 @@ app.post("/api/automation/fetch", auth.requireAuth, async (req, res, next) => {
       created,
       alreadySaved: alreadySaved + skippedDuplicate,
       notFound,
+      noContact,
       notFetched,
       stoppedReason,
       credits: await getSignalHireCredits(),
-      message: `${created} new profile(s) added.`
+      message: `${created} new profile(s) added.${noContact ? ` ${noContact} skipped (no email or phone).` : ""}`
     });
   } catch (error) {
     next(error);
@@ -844,6 +848,16 @@ app.post("/api/assigned-tasks/sync-telecaller", auth.requireAuth, async (req, re
  * Nothing is removed from the database.
  */
 const LIST_OMIT_FIELDS = ["rawCandidate", "experiences", "educations", "automationQuery"];
+/** True when the profile has at least one email or phone number. */
+function hasContactDetails(profile) {
+  const real = (value) => {
+    const text = String(value ?? "").trim();
+    return Boolean(text) && text.toLowerCase() !== "not available";
+  };
+  const listHas = (list) => Array.isArray(list) && list.some((item) => real(typeof item === "string" ? item : item?.value));
+  return real(profile.email) || real(profile.personalEmail) || real(profile.phone) || listHas(profile.allEmails) || listHas(profile.allPhones);
+}
+
 function toListProfile(profile) {
   const light = { ...profile };
   for (const key of LIST_OMIT_FIELDS) delete light[key];
