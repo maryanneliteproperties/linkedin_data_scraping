@@ -1208,12 +1208,15 @@ app.post("/api/profiles/import", auth.requireAuth, async (req, res, next) => {
     const importedProfiles = [];
     let duplicateCount = 0;
     let invalidCount = 0;
+    let noContactCount = 0;
     const duplicates = [];
 
     for (const raw of incomingList) {
       if (!raw || typeof raw !== "object") { invalidCount++; continue; }
       const normalized = normalizeProfile(raw, freshId());
       if (!normalized.name || normalized.name === "Not Available") { invalidCount++; continue; }
+      // Same rule as Automation Fetch: only leads with an email or a phone number are saved.
+      if (!hasContactDetails(normalized)) { noContactCount++; continue; }
 
       if (duplicateIndex(existingProfiles, normalized) !== -1) {
         duplicateCount++;
@@ -1242,8 +1245,9 @@ app.post("/api/profiles/import", auth.requireAuth, async (req, res, next) => {
       duplicates: duplicateCount,
       duplicateNames: duplicates,
       invalid: invalidCount,
+      noContact: noContactCount,
       total: existingProfiles.length,
-      message: `${importedCount} profile(s) imported. ${duplicateCount} duplicate(s) skipped.${invalidCount ? ` ${invalidCount} row(s) without a name skipped.` : ""}`
+      message: `${importedCount} profile(s) imported. ${duplicateCount} duplicate(s) skipped.${noContactCount ? ` ${noContactCount} skipped (no email or phone).` : ""}${invalidCount ? ` ${invalidCount} row(s) without a name skipped.` : ""}`
     });
   } catch (error) {
     next(error);
