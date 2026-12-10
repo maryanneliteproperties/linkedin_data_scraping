@@ -507,6 +507,61 @@ export default function App() {
     }
   }
 
+  // Pagination bar shown above and below the Lead List table.
+  const paginationBar = (position) => (
+<div className={`paginationContainer pagination-${position}`}>
+          <div className="paginationInfo">
+            Showing <strong>{firstItem}-{lastItem}</strong> of{" "}
+            <strong>{filtered.length}</strong> profiles
+          </div>
+
+          <div className="paginationControls">
+            <div className="itemsPerPage">
+              <span>Rows per page</span>
+
+              <select
+                value={itemsPerPage}
+                onChange={(e) => {
+                  setItemsPerPage(Number(e.target.value));
+                  setCurrentPage(1);
+                }}
+              >
+                <option value={10}>10</option>
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={200}>200</option>
+                <option value={300}>300</option>
+                <option value={400}>400</option>
+                <option value={500}>500</option>
+                <option value={600}>600</option>
+                <option value={700}>700</option>
+              </select>
+            </div>
+
+            <button
+              className="pageBtn"
+              disabled={currentPage <= 1}
+              onClick={() => setCurrentPage((page) => page - 1)}
+            >
+              Previous
+            </button>
+
+            <span className="currentPage">
+              {currentPage} / {Math.max(totalPages, 1)}
+            </span>
+
+            <button
+              className="pageBtn"
+              disabled={currentPage >= totalPages}
+              onClick={() => setCurrentPage((page) => page + 1)}
+            >
+              Next
+            </button>
+          </div>
+        </div>
+  );
+
   async function runAutomationFetch(event) {
     event.preventDefault();
     const city = automationForm.city.trim();
@@ -1471,6 +1526,7 @@ async function confirmDelete() {
 )}
 
 
+        {paginationBar("top")}
         <div className="tableWrap"><table className="leadTable"><colgroup><col className="selectCol"/><col className="profileCol"/><col className="companyCol"/><col className="contactCol"/><col className="actionsCol"/></colgroup><thead><tr>
       <th className="checkCell">{paginatedProfiles.some(canSelectProfile) && <input type="checkbox" aria-label="Select all manageable profiles on this page" checked={paginatedProfiles.filter(canSelectProfile).length > 0 && paginatedProfiles.filter(canSelectProfile).every(p => selectedProfiles.includes(String(p.id)))} onChange={e => { const manageableIds = paginatedProfiles.filter(canSelectProfile).map(p => String(p.id)); setSelectedProfiles(e.target.checked ? Array.from(new Set([...selectedProfiles, ...manageableIds])) : selectedProfiles.filter(id => !manageableIds.includes(id))); }} />}</th>
       <th>PROFILE</th><th>COMPANY</th><th>CONTACT DETAILS</th><th className="actionHead">ACTION</th>
@@ -1494,57 +1550,7 @@ async function confirmDelete() {
       ))
     )}</tbody>
     </table></div>
-        <div className="paginationContainer">
-          <div className="paginationInfo">
-            Showing <strong>{firstItem}-{lastItem}</strong> of{" "}
-            <strong>{filtered.length}</strong> profiles
-          </div>
-
-          <div className="paginationControls">
-            <div className="itemsPerPage">
-              <span>Rows per page</span>
-
-              <select
-                value={itemsPerPage}
-                onChange={(e) => {
-                  setItemsPerPage(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-                <option value={200}>200</option>
-                <option value={300}>300</option>
-                <option value={400}>400</option>
-                <option value={500}>500</option>
-                <option value={600}>600</option>
-                <option value={700}>700</option>
-              </select>
-            </div>
-
-            <button
-              className="pageBtn"
-              disabled={currentPage <= 1}
-              onClick={() => setCurrentPage((page) => page - 1)}
-            >
-              Previous
-            </button>
-
-            <span className="currentPage">
-              {currentPage} / {Math.max(totalPages, 1)}
-            </span>
-
-            <button
-              className="pageBtn"
-              disabled={currentPage >= totalPages}
-              onClick={() => setCurrentPage((page) => page + 1)}
-            >
-              Next
-            </button>
-          </div>
-        </div>
+        {paginationBar("bottom")}
         <div className="tableFooter">Showing {filtered.length} of {profiles.length} profiles <span>Profile details received from LinkedIn Contact Finder</span></div>
       </section>
         </div>
