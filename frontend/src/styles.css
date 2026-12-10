@@ -1095,3 +1095,6 @@ body{background:#f5f6f8}
   .leadToolbar .iconBtn { margin-left: auto; }
   .leadToolbar .assignmentControls { order: 4; }
 }
+
+/* Pagination above the Lead List table */
+.paginationContainer.pagination-top { border-top: 0; border-bottom: 1px solid #e9edf2; padding: 12px 20px; }
